@@ -1,0 +1,11 @@
+# What the proxy image leaves out. Docker uses this file, not the root .dockerignore, for router/Dockerfile.
+.env
+.env.*
+.git/
+var/
+**/node_modules/
+**/.next/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+router/tests/

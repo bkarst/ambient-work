@@ -1,0 +1,1 @@
+ALTER TABLE "org" ADD COLUMN "kill_switch" boolean DEFAULT false NOT NULL;

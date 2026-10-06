@@ -7,59 +7,95 @@ import {
   session,
   signal,
   task,
-  taskEvent,
-  taskLink,
   team,
-  teamRepo,
   turn,
   user,
   DEFAULT_AUTO_STATUS_RULES,
   type AutoStatusRules,
   type Db,
-  type LinkMethod,
+  type HighWater,
+  type OverheadKind,
   type Tx,
 } from "@ambient/db";
-import { and, desc, eq, gte, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { pickAdapter } from "./adapters";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { pickAdapter, type HarnessAdapter, type SessionRef } from "./adapters";
+import { DEFAULT_SYSTEM_USER_ID } from "./config";
+import { deltaPayload, wholePayload, type StoredPayload } from "./payload-delta";
+import type { PayloadVault } from "./payload-vault";
 import type { CallRecord, Payload } from "./record";
-import { extractSignals } from "./signals";
-import { isDefaultBranch } from "./status";
-import { allocateTaskKey, notifyTask, refreshStatus, rollupTask } from "./tasks";
-import { responseText } from "./transcript";
-import { advance, fallbackTitle, newTurnPrompt } from "./turns";
+import { redact, redactDeep } from "./redact";
+import { assignTask } from "./segmentation";
+import { extractSignals, type Extraction } from "./signals";
+import { notifyTask, refreshStatus, rollupTask } from "./tasks";
+import { responseText, type Transcript } from "./transcript";
+import { advance, newTurnPrompt, type Advance } from "./turns";
 
-/** Segmentation thresholds. Org-configurable defaults in the spec; constants until that setting exists. */
-export const CONTINUE_GAP_MS = 30 * 60 * 1000;
-export const RESUME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const SUMMARY_DEBOUNCE_MS = 60 * 1000;
 const SUMMARY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 const PROMPT_LIMIT = 8000;
+const OVERHEAD_KINDS: readonly string[] = ["summarizer", "planning"] satisfies OverheadKind[];
+
+export interface ProcessDeps {
+  /** Where durable payloads go. Without one, bodies are parsed and discarded. */
+  payloads?: PayloadVault | null;
+  /** LiteLLM user id of the product's own key. Only its calls can be overhead. */
+  systemUserId?: string;
+}
 
 export interface ProcessResult {
   duplicate: boolean;
+  /** The call was the product's own and was recorded as overhead only. */
+  overhead?: OverheadKind;
+  /** The org's kill switch is on: the call was recorded with its cost and nothing else was done. */
+  paused?: boolean;
   callId?: string;
   sessionId?: string;
   taskId?: string | null;
   newTurn?: boolean;
   signals?: number;
+  /**
+   * The payload to write now that the transaction has committed. Its pointer is already on the
+   * call; the write is kept out of the transaction so a slow bucket never holds a session's lock.
+   */
+  store?: { orgId: string; stored: StoredPayload };
+  /** On a duplicate: where the first delivery recorded the call's payload, if it stored one. */
+  existing?: { orgId: string; pointer: string | null };
 }
 
 type SessionRow = typeof session.$inferSelect;
 type TaskRow = typeof task.$inferSelect;
+type Identity = Awaited<ReturnType<typeof resolveIdentity>>;
+type Position = HighWater[string];
 
-const TASK_KEY = /\b([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b/g;
-
-function keysIn(text: string | null | undefined): string[] {
-  return text ? [...text.matchAll(TASK_KEY)].map((m) => m[1].toUpperCase()) : [];
+/** Everything the steps of one call share. Built once the call is known to belong to a session. */
+interface CallContext {
+  tx: Tx;
+  record: CallRecord;
+  payload: Payload;
+  callId: string;
+  at: Date;
+  startedAt: Date;
+  adapter: HarnessAdapter;
+  transcript: Transcript;
+  ref: SessionRef;
+  /** The session row, updated in memory by the steps and written back once at the end. */
+  s: SessionRow;
+  previousCallAt: Date | null;
+  /** A call the harness made on its own (a title, a compaction): cost counts, nothing else does. */
+  auxiliary: boolean;
+  /** "main", or the subagent's id: each has a conversation of its own. */
+  agentKey: string;
+  moved: Advance;
 }
 
 /**
- * Until git output names the repository, a session only knows its directory name, so `payments-api`
- * has to match a mapped or recorded `acme/payments-api`.
+ * The summarizer calls a model through the same proxy, so its calls come back on the stream. They are
+ * recorded as overhead and go no further: no session, no turn, no task. The tag alone is not enough,
+ * since any caller could send it to keep spend off their tasks.
  */
-function repoMatches(column: AnyPgColumn, repo: string) {
-  return repo.includes("/") ? eq(column, repo) : or(eq(column, repo), like(column, `%/${repo}`))!;
+function overheadKind(record: CallRecord, systemUserId: string): OverheadKind | null {
+  if (!record.overhead || record.litellm_user_id !== systemUserId) return null;
+  return OVERHEAD_KINDS.includes(record.overhead) ? (record.overhead as OverheadKind) : "other";
 }
 
 async function resolveIdentity(tx: Tx, record: CallRecord) {
@@ -79,303 +115,278 @@ async function resolveIdentity(tx: Tx, record: CallRecord) {
   return { orgId, userId: u?.id ?? null, teamId: t?.id ?? u?.defaultTeamId ?? null };
 }
 
-/** The explicitly named task, if any: an `x-task-id` header, a key in the branch name, or a key in the prompt. */
-async function explicitTask(
-  tx: Tx,
-  orgId: string,
-  header: string | undefined,
-  branch: string | null,
-  prompt: string,
-): Promise<{ task: TaskRow; method: LinkMethod } | null> {
-  const candidates: { key: string; method: LinkMethod }[] = [
-    ...keysIn(header).map((key) => ({ key, method: "key" as const })),
-    ...keysIn(branch).map((key) => ({ key, method: "branch" as const })),
-    ...keysIn(prompt).map((key) => ({ key, method: "key" as const })),
-  ];
-  if (!candidates.length) return null;
-  const rows = await tx
-    .select()
-    .from(task)
-    .where(and(eq(task.orgId, orgId), inArray(task.key, candidates.map((c) => c.key)), isNull(task.archivedAt)));
-  for (const c of candidates) {
-    const found = rows.find((r) => r.key === c.key);
-    if (found) return { task: found, method: c.method };
-  }
-  return null;
-}
-
-async function linkSession(tx: Tx, s: SessionRow, t: TaskRow, method: LinkMethod, confidence: number, at: Date) {
-  const inserted = await tx
-    .insert(taskLink)
-    .values({ orgId: s.orgId, taskId: t.id, sessionId: s.id, method, confidence })
-    .onConflictDoNothing()
-    .returning({ id: taskLink.id });
-  if (inserted.length) {
-    await tx.insert(taskEvent).values({ orgId: s.orgId, taskId: t.id, kind: "link", to: s.id, source: "rule", actorId: s.userId, at });
-  }
-  const patch: Partial<TaskRow> = {};
-  if (!t.ownerId && s.userId) patch.ownerId = s.userId;
-  if (s.branch && !t.branches.includes(s.branch)) patch.branches = [...t.branches, s.branch];
-  if (!t.repo && s.repo) patch.repo = s.repo;
-  // The card moves from Planned to In progress on the first linked turn.
-  if (t.status === "planned" && !t.fieldLocks.status) {
-    patch.status = "in_progress";
-    await tx.insert(taskEvent).values({
-      orgId: s.orgId, taskId: t.id, kind: "status_change", field: "status", from: "planned", to: "in_progress", source: "rule", at,
-    });
-  }
-  if (Object.keys(patch).length) await tx.update(task).set(patch).where(eq(task.id, t.id));
-}
-
-/** Decides which task a new turn belongs to: an existing one, or a new automatic task. */
-async function assignTask(
-  tx: Tx,
-  s: SessionRow,
-  prompt: string,
-  header: string | undefined,
-  at: Date,
-  previousCallAt: Date | null,
-): Promise<string | null> {
-  const explicit = await explicitTask(tx, s.orgId, header, s.branch, prompt);
-  if (explicit) {
-    await linkSession(tx, s, explicit.task, explicit.method, 1, at);
-    return explicit.task.id;
-  }
-
-  let followUpOf: string | null = null;
-  if (s.currentTaskId) {
-    const [current] = await tx.select().from(task).where(eq(task.id, s.currentTaskId));
-    if (current && current.status === "deployed") {
-      // Deployed is terminal: new work opens a follow-up task linked to it.
-      followUpOf = current.id;
-    } else if (current && !current.archivedAt) {
-      const sameBranch = !!s.branch && !isDefaultBranch(s.branch) && current.branches.includes(s.branch);
-      const recent = !!previousCallAt && at.getTime() - previousCallAt.getTime() < CONTINUE_GAP_MS;
-      // TODO(summarizer): ambiguous turns should go to embedding similarity and `is_new_task`.
-      if (sameBranch || recent) return current.id;
-    }
-  } else if (s.userId && s.repo && s.branch && !isDefaultBranch(s.branch)) {
-    // A new session resumes an open task by the same user on the same repository and branch.
-    const [open] = await tx
-      .select()
-      .from(task)
-      .where(
-        and(
-          eq(task.orgId, s.orgId),
-          eq(task.ownerId, s.userId),
-          repoMatches(task.repo, s.repo),
-          ne(task.status, "deployed"),
-          isNull(task.archivedAt),
-          gte(task.lastActivityAt, new Date(at.getTime() - RESUME_WINDOW_MS)),
-          sql`${task.branches} @> ${JSON.stringify([s.branch])}::jsonb`,
-        ),
-      )
-      .orderBy(desc(task.lastActivityAt))
-      .limit(1);
-    if (open) {
-      await linkSession(tx, s, open, "branch", 0.9, at);
-      return open.id;
-    }
-  }
-
-  // A task belongs to the team mapped to the repository, else the team the key resolved to.
-  let teamId = s.teamId;
-  if (s.repo) {
-    const [mapped] = await tx.select().from(teamRepo).where(and(eq(teamRepo.orgId, s.orgId), repoMatches(teamRepo.repo, s.repo)));
-    if (mapped) teamId = mapped.teamId;
-  }
-  if (!teamId) return null; // stays in the Unattributed queue until an admin maps the identity
-
-  const [created] = await tx
-    .insert(task)
+/** Records the call with its tokens and cost. Returns null when it was already recorded. */
+async function insertCall(tx: Tx, record: CallRecord, who: Identity, overhead: OverheadKind | null, at: Date, startedAt: Date): Promise<string | null> {
+  const [inserted] = await tx
+    .insert(call)
     .values({
-      orgId: s.orgId,
-      teamId,
-      key: await allocateTaskKey(tx, teamId),
-      title: fallbackTitle(prompt),
-      status: "in_progress",
-      origin: "auto",
-      // A Question until the agent edits a file or runs something beyond reading.
-      type: "question",
-      ownerId: s.userId,
-      repo: s.repo,
-      branches: s.branch ? [s.branch] : [],
-      followUpOfId: followUpOf,
-      lastActivityAt: at,
-      createdAt: at,
+      orgId: who.orgId,
+      litellmCallId: record.call_id,
+      userId: who.userId,
+      teamId: who.teamId,
+      keyHash: record.key_hash,
+      model: record.model,
+      provider: record.provider,
+      inputTokens: record.input_tokens,
+      outputTokens: record.output_tokens,
+      cacheReadTokens: record.cache_read_tokens,
+      cacheWriteTokens: record.cache_write_tokens,
+      estimatedCost: record.cost,
+      latencyMs: Math.max(0, at.getTime() - startedAt.getTime()),
+      status: record.status,
+      overhead,
+      startedAt,
+      endedAt: record.ended_at ? at : null,
     })
-    .returning();
-  await tx.insert(taskEvent).values({ orgId: s.orgId, taskId: created.id, kind: "created", source: "rule", actorId: s.userId, at });
-  await linkSession(tx, s, created, "auto", 1, at);
-  return created.id;
+    .onConflictDoNothing({ target: [call.orgId, call.litellmCallId] })
+    .returning({ id: call.id });
+  return inserted?.id ?? null;
 }
 
-export async function processCall(db: Db, record: CallRecord, payload: Payload | null): Promise<ProcessResult> {
+/** Finds or opens the call's session, holding a lock on it until the transaction ends. */
+async function lockSession(tx: Tx, who: Identity, adapter: HarnessAdapter, ref: SessionRef, at: Date, startedAt: Date) {
+  // Serialize work on one session across workers.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${who.orgId}:${adapter.id}:${ref.sessionId}`}, 0))`);
+  let [s] = await tx
+    .select()
+    .from(session)
+    .where(and(eq(session.orgId, who.orgId), eq(session.harness, adapter.id), eq(session.externalSessionId, ref.sessionId)));
+  const previousCallAt = s?.lastCallAt ?? null;
+  if (!s) {
+    [s] = await tx
+      .insert(session)
+      .values({
+        orgId: who.orgId, userId: who.userId, teamId: who.teamId, harness: adapter.id,
+        externalSessionId: ref.sessionId, inferred: ref.inferred, firstCallAt: startedAt, lastCallAt: at,
+      })
+      .returning();
+  }
+  return { s, previousCallAt };
+}
+
+/**
+ * What to store for this call, where it will be, and where its agent's conversation now stands.
+ * Storage follows the one decision `advance` made: a call that continues the previous one stores
+ * only what it added; anything else (a first call, a rewritten history, a late call, a call the
+ * harness made on its own) is stored whole.
+ */
+function planPayload(c: CallContext, vault: PayloadVault | null): { pointer: string | null; stored: StoredPayload | null; position: Position | undefined } {
+  const prev = c.s.highWater[c.agentKey];
+  // A call that moved nothing forward leaves the position, and the payload it points at, as they were.
+  const keeps = c.auxiliary || c.moved.stale || !c.moved.mark;
+  if (!vault) return { pointer: null, stored: null, position: keeps ? prev : c.moved.mark! };
+  const { stored, position } = deltaPayload(c.payload, c.moved.continues ? prev?.stored : undefined, c.record.call_id);
+  const pointer = vault.pointerFor(c.s.orgId, c.record.started_at, c.record.call_id);
+  if (keeps) return { pointer, stored, position: prev };
+  return { pointer, stored, position: { ...c.moved.mark!, ...(position ? { stored: { ...position, ptr: pointer } } : {}) } };
+}
+
+/** Working directory, branch and repository, as far as the harness says. */
+function readWorkContext(c: CallContext): void {
+  if (c.auxiliary) return;
+  const ctx = c.adapter.context(c.transcript);
+  if (ctx.cwd) c.s.cwd = ctx.cwd;
+  if (ctx.branch) c.s.branch = ctx.branch;
+  c.s.repo ??= c.s.cwd?.split("/").filter(Boolean).pop() ?? null;
+}
+
+/** The prompt that opens a new turn with this call, or null when the call belongs to the turn already open. */
+async function newPrompt(c: CallContext): Promise<{ prompt: string | null; externalTurnId: string | null }> {
+  // Subagent calls roll up into the parent's turn; only the main conversation starts turns.
+  if (c.auxiliary || c.ref.agentId) return { prompt: null, externalTurnId: null };
+  let prompt = newTurnPrompt(c.transcript.messages, c.moved.fresh, c.adapter);
+  // Where the harness numbers its own turns, that decides the boundary and the message shape only
+  // supplies the prompt text.
+  const externalTurnId = c.adapter.turnId?.(c.record, c.payload.request) ?? null;
+  if (externalTurnId) {
+    const [open] = c.s.currentTurnId
+      ? await c.tx.select({ externalTurnId: turn.externalTurnId }).from(turn).where(eq(turn.id, c.s.currentTurnId))
+      : [];
+    if (open?.externalTurnId === externalTurnId) prompt = null;
+    else prompt ??= newTurnPrompt(c.transcript.messages, c.moved.fresh, c.adapter, { besideToolResults: true });
+  }
+  // The callback masks secrets before storage; this covers records that did not come through it.
+  return { prompt: prompt && redact(prompt), externalTurnId };
+}
+
+/** Opens a turn for a new prompt and decides which task it belongs to. */
+async function openTurn(c: CallContext, prompt: string, externalTurnId: string | null, pointer: string | null): Promise<void> {
+  const { tx, s } = c;
+  const taskId = await assignTask(tx, s, prompt, c.record.headers["x-task-id"], c.at, c.previousCallAt);
+  const [t] = await tx
+    .insert(turn)
+    .values({
+      orgId: s.orgId, sessionId: s.id, taskId, sequence: s.turnCount + 1, externalTurnId,
+      promptText: prompt.slice(0, PROMPT_LIMIT), promptPointer: pointer, startedAt: c.startedAt,
+    })
+    .returning({ id: turn.id });
+  s.turnCount += 1;
+  s.currentTurnId = t.id;
+  s.currentTaskId = taskId;
+  if (taskId) {
+    // Calls that finished before the session had a task (titles, warm-up) join its first one.
+    await tx.update(call).set({ taskId, turnId: t.id }).where(and(eq(call.sessionId, s.id), isNull(call.taskId)));
+  }
+}
+
+/** The session's current task and its team's rules, when it has one. */
+async function currentTask(c: CallContext): Promise<{ current: TaskRow | undefined; rules: AutoStatusRules }> {
+  if (!c.s.currentTaskId) return { current: undefined, rules: DEFAULT_AUTO_STATUS_RULES };
+  const [current] = await c.tx.select().from(task).where(eq(task.id, c.s.currentTaskId));
+  const [tm] = await c.tx.select({ rules: team.autoStatusRules }).from(team).where(eq(team.id, current.teamId));
+  return { current, rules: tm.rules };
+}
+
+/** Turns the call's new tool results into signals, and notes the branch and repository they reveal. */
+async function recordSignals(c: CallContext, rules: AutoStatusRules): Promise<Extraction> {
+  const { tx, s } = c;
+  const found = extractSignals(c.transcript.messages, c.moved.fresh, rules);
+  if (found.branch) s.branch = found.branch;
+  if (found.repo) s.repo = found.repo;
+  if (found.signals.length) {
+    const branch = s.branch;
+    await tx
+      .insert(signal)
+      .values(
+        found.signals.map((sig) => ({
+          orgId: s.orgId, taskId: s.currentTaskId, sessionId: s.id, turnId: s.currentTurnId, callId: c.callId,
+          kind: sig.kind, outcome: sig.outcome, partial: sig.partial,
+          details: redactDeep(sig.kind === "push" && !sig.details.branch ? { ...sig.details, branch } : sig.details),
+          actorId: s.userId, source: "transcript" as const,
+          dedupKey: `${s.id}:${sig.toolCallId}:${sig.kind}`, at: c.at,
+        })),
+      )
+      .onConflictDoNothing({ target: [signal.orgId, signal.dedupKey] });
+  }
+  return found;
+}
+
+/** Ties the call to its session, turn and task, and notes on the turn what the call brought. */
+async function attachCall(c: CallContext, found: Extraction, pointer: string | null): Promise<void> {
+  const { tx, s } = c;
+  await tx
+    .update(call)
+    .set({
+      sessionId: s.id, turnId: s.currentTurnId, taskId: s.currentTaskId,
+      agentId: c.ref.agentId, parentAgentId: c.ref.parentAgentId, auxiliary: c.auxiliary, payloadPointer: pointer,
+    })
+    .where(eq(call.id, c.callId));
+  if (!s.currentTurnId) return;
+  const reply = c.auxiliary || c.ref.agentId ? null : responseText(c.payload.response);
+  await tx
+    .update(turn)
+    .set({
+      endedAt: c.at,
+      ...(found.hasWork ? { hasWork: true } : {}),
+      ...(reply ? { lastAssistantText: redact(reply).slice(0, PROMPT_LIMIT) } : {}),
+    })
+    .where(eq(turn.id, s.currentTurnId));
+}
+
+/** Brings the task up to date with the call: what it is, where it stands, what it cost, when to summarize it. */
+async function updateTask(c: CallContext, current: TaskRow, found: Extraction): Promise<void> {
+  const { tx, s, at } = c;
+  const patch: Partial<TaskRow> = {};
+  if (found.hasWork && current.type === "question") patch.type = "task";
+  if (s.branch && !current.branches.includes(s.branch)) patch.branches = [...current.branches, s.branch];
+  // A repository name read from git output replaces the directory-name guess.
+  if (s.repo && (!current.repo || (found.repo && current.repo !== found.repo))) patch.repo = s.repo;
+  if (Object.keys(patch).length) await tx.update(task).set(patch).where(eq(task.id, current.id));
+
+  const statusChanged = found.signals.length > 0 && (await refreshStatus(tx, current.id, "rule", { at })) !== null;
+  await rollupTask(tx, current.id, at);
+
+  const earliest = current.lastSummarizedAt ? current.lastSummarizedAt.getTime() + SUMMARY_MIN_INTERVAL_MS : 0;
+  const due = statusChanged ? at : new Date(Math.max(at.getTime() + SUMMARY_DEBOUNCE_MS, earliest));
+  await tx.update(task).set({ summaryDueAt: due }).where(eq(task.id, current.id));
+  await notifyTask(tx, { orgId: current.orgId, teamId: current.teamId, taskId: current.id });
+}
+
+async function saveSession(c: CallContext, position: Position | undefined): Promise<void> {
+  const { s, at, previousCallAt } = c;
+  await c.tx
+    .update(session)
+    .set({
+      cwd: s.cwd, branch: s.branch, repo: s.repo, turnCount: s.turnCount, providerAccountId: s.providerAccountId,
+      currentTaskId: s.currentTaskId, currentTurnId: s.currentTurnId,
+      highWater: position ? { ...s.highWater, [c.agentKey]: position } : s.highWater,
+      lastCallAt: previousCallAt && previousCallAt > at ? previousCallAt : at,
+    })
+    .where(eq(session.id, s.id));
+}
+
+export async function processCall(db: Db, record: CallRecord, payload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
   return db.transaction(async (tx) => {
     const who = await resolveIdentity(tx, record);
+    const overhead = overheadKind(record, deps.systemUserId ?? DEFAULT_SYSTEM_USER_ID);
     const at = new Date(record.ended_at ?? record.started_at);
     const startedAt = new Date(record.started_at);
 
-    const [inserted] = await tx
-      .insert(call)
-      .values({
-        orgId: who.orgId,
-        litellmCallId: record.call_id,
-        userId: who.userId,
-        teamId: who.teamId,
-        keyHash: record.key_hash,
-        model: record.model,
-        provider: record.provider,
-        inputTokens: record.input_tokens,
-        outputTokens: record.output_tokens,
-        cacheReadTokens: record.cache_read_tokens,
-        cacheWriteTokens: record.cache_write_tokens,
-        estimatedCost: record.cost,
-        latencyMs: Math.max(0, at.getTime() - startedAt.getTime()),
-        status: record.status,
-        payloadPointer: record.payload_ref,
-        startedAt,
-        endedAt: record.ended_at ? at : null,
-      })
-      .onConflictDoNothing({ target: [call.orgId, call.litellmCallId] })
-      .returning({ id: call.id });
-    if (!inserted) return { duplicate: true };
-    const callId = inserted.id;
+    // Cost capture comes first, and for some calls it is all there is.
+    const callId = await insertCall(tx, record, who, overhead, at, startedAt);
+    if (!callId) {
+      const [first] = await tx.select({ pointer: call.payloadPointer }).from(call).where(and(eq(call.orgId, who.orgId), eq(call.litellmCallId, record.call_id)));
+      return { duplicate: true, existing: { orgId: who.orgId, pointer: first?.pointer ?? null } };
+    }
+    // The product's own calls are counted and their bodies dropped.
+    if (overhead) return { duplicate: false, callId, overhead };
     if (!payload) return { duplicate: false, callId };
+    const [settings] = await tx.select({ payloadDays: org.payloadRetentionDays, killSwitch: org.killSwitch }).from(org).where(eq(org.id, who.orgId));
+    // Kill switch: the bodies are never parsed and never stored.
+    if (settings?.killSwitch) return { duplicate: false, callId, paused: true };
+    // An org whose payload retention is 0 stores no bodies: they are parsed here and discarded.
+    const vault = settings && settings.payloadDays > 0 ? (deps.payloads ?? null) : null;
 
     const adapter = pickAdapter(record, payload.request);
     const transcript = adapter.transcript(record, payload.request);
     const ref = adapter.session(record, payload.request, transcript);
-    if (!ref) return { duplicate: false, callId };
-
-    // Serialize work on one session across workers.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${who.orgId}:${adapter.id}:${ref.sessionId}`}, 0))`);
-    let [s] = await tx
-      .select()
-      .from(session)
-      .where(and(eq(session.orgId, who.orgId), eq(session.harness, adapter.id), eq(session.externalSessionId, ref.sessionId)));
-    const previousCallAt = s?.lastCallAt ?? null;
-    if (!s) {
-      [s] = await tx
-        .insert(session)
-        .values({
-          orgId: who.orgId, userId: who.userId, teamId: who.teamId, harness: adapter.id,
-          externalSessionId: ref.sessionId, inferred: ref.inferred, firstCallAt: startedAt, lastCallAt: at,
-        })
-        .returning();
+    if (!ref) {
+      // No session to put it in: the call is counted, and its bodies are kept whole.
+      if (!vault) return { duplicate: false, callId };
+      await tx.update(call).set({ payloadPointer: vault.pointerFor(who.orgId, record.started_at, record.call_id) }).where(eq(call.id, callId));
+      return { duplicate: false, callId, store: { orgId: who.orgId, stored: wholePayload(payload, record.call_id) } };
     }
 
+    const { s, previousCallAt } = await lockSession(tx, who, adapter, ref, at, startedAt);
+    s.providerAccountId ??= adapter.account?.(record, payload.request) ?? null;
     const auxiliary = adapter.isAuxiliary(transcript);
     const agentKey = ref.agentId ?? "main";
-    const moved = auxiliary
-      ? { fresh: [], mark: s.highWater[agentKey] ?? null, stale: false }
+    const moved: Advance = auxiliary
+      ? { fresh: [], mark: s.highWater[agentKey] ?? null, stale: false, continues: false }
       : advance(transcript.messages, s.highWater[agentKey], record.started_at);
+    const c: CallContext = { tx, record, payload, callId, at, startedAt, adapter, transcript, ref, s, previousCallAt, auxiliary, agentKey, moved };
 
-    if (!auxiliary) {
-      const ctx = adapter.context(transcript);
-      if (ctx.cwd) s.cwd = ctx.cwd;
-      if (ctx.branch) s.branch = ctx.branch;
-      s.repo ??= s.cwd?.split("/").filter(Boolean).pop() ?? null;
-    }
-
-    // Subagent calls roll up into the parent's turn; only the main conversation starts turns.
-    const prompt = !auxiliary && !ref.agentId ? newTurnPrompt(transcript.messages, moved.fresh, adapter) : null;
-    if (prompt) {
-      const taskId = await assignTask(tx, s, prompt, record.headers["x-task-id"], at, previousCallAt);
-      const [t] = await tx
-        .insert(turn)
-        .values({
-          orgId: s.orgId, sessionId: s.id, taskId, sequence: s.turnCount + 1,
-          promptText: prompt.slice(0, PROMPT_LIMIT), promptPointer: record.payload_ref, startedAt,
-        })
-        .returning({ id: turn.id });
-      s.turnCount += 1;
-      s.currentTurnId = t.id;
-      s.currentTaskId = taskId;
-      if (taskId) {
-        // Calls that finished before the session had a task (titles, warm-up) join its first one.
-        await tx.update(call).set({ taskId, turnId: t.id }).where(and(eq(call.sessionId, s.id), isNull(call.taskId)));
-      }
-    }
-
-    let rules: AutoStatusRules = DEFAULT_AUTO_STATUS_RULES;
-    let current: TaskRow | undefined;
-    if (s.currentTaskId) {
-      [current] = await tx.select().from(task).where(eq(task.id, s.currentTaskId));
-      const [tm] = await tx.select({ rules: team.autoStatusRules }).from(team).where(eq(team.id, current.teamId));
-      rules = tm.rules;
-    }
-
-    const found = extractSignals(transcript.messages, moved.fresh, rules);
-    if (found.branch) s.branch = found.branch;
-    if (found.repo) s.repo = found.repo;
-    if (found.signals.length) {
-      const branch = s.branch;
-      await tx
-        .insert(signal)
-        .values(
-          found.signals.map((sig) => ({
-            orgId: s.orgId, taskId: s.currentTaskId, sessionId: s.id, turnId: s.currentTurnId, callId,
-            kind: sig.kind, outcome: sig.outcome, partial: sig.partial,
-            details: sig.kind === "push" && !sig.details.branch ? { ...sig.details, branch } : sig.details,
-            actorId: s.userId, source: "transcript" as const,
-            dedupKey: `${s.id}:${sig.toolCallId}:${sig.kind}`, at,
-          })),
-        )
-        .onConflictDoNothing({ target: [signal.orgId, signal.dedupKey] });
-    }
-
-    await tx
-      .update(call)
-      .set({
-        sessionId: s.id, turnId: s.currentTurnId, taskId: s.currentTaskId,
-        agentId: ref.agentId, parentAgentId: ref.parentAgentId, auxiliary,
-      })
-      .where(eq(call.id, callId));
-
-    if (s.currentTurnId) {
-      const reply = auxiliary || ref.agentId ? null : responseText(payload.response);
-      await tx
-        .update(turn)
-        .set({
-          endedAt: at,
-          ...(found.hasWork ? { hasWork: true } : {}),
-          ...(reply ? { lastAssistantText: reply.slice(0, PROMPT_LIMIT) } : {}),
-        })
-        .where(eq(turn.id, s.currentTurnId));
-    }
-
-    let statusChanged = false;
-    if (current) {
-      const patch: Partial<TaskRow> = {};
-      if (found.hasWork && current.type === "question") patch.type = "task";
-      if (s.branch && !current.branches.includes(s.branch)) patch.branches = [...current.branches, s.branch];
-      // A repository name read from git output replaces the directory-name guess.
-      if (s.repo && (!current.repo || (found.repo && current.repo !== found.repo))) patch.repo = s.repo;
-      if (Object.keys(patch).length) await tx.update(task).set(patch).where(eq(task.id, current.id));
-
-      if (found.signals.length) statusChanged = (await refreshStatus(tx, current.id, "rule", { at })) !== null;
-      await rollupTask(tx, current.id, at);
-
-      const earliest = current.lastSummarizedAt ? current.lastSummarizedAt.getTime() + SUMMARY_MIN_INTERVAL_MS : 0;
-      const due = statusChanged ? at : new Date(Math.max(at.getTime() + SUMMARY_DEBOUNCE_MS, earliest));
-      await tx.update(task).set({ summaryDueAt: due }).where(eq(task.id, current.id));
-      await notifyTask(tx, { orgId: current.orgId, teamId: current.teamId, taskId: current.id });
-    }
-
-    await tx
-      .update(session)
-      .set({
-        cwd: s.cwd, branch: s.branch, repo: s.repo, turnCount: s.turnCount,
-        currentTaskId: s.currentTaskId, currentTurnId: s.currentTurnId,
-        highWater: moved.mark ? { ...s.highWater, [agentKey]: moved.mark } : s.highWater,
-        lastCallAt: previousCallAt && previousCallAt > at ? previousCallAt : at,
-      })
-      .where(eq(session.id, s.id));
+    const { pointer, stored, position } = planPayload(c, vault);
+    readWorkContext(c);
+    const { prompt, externalTurnId } = await newPrompt(c);
+    if (prompt) await openTurn(c, prompt, externalTurnId, pointer);
+    const { current, rules } = await currentTask(c);
+    const found = await recordSignals(c, rules);
+    await attachCall(c, found, pointer);
+    if (current) await updateTask(c, current, found);
+    await saveSession(c, position);
 
     return {
       duplicate: false, callId, sessionId: s.id, taskId: s.currentTaskId,
       newTurn: !!prompt, signals: found.signals.length,
+      ...(stored ? { store: { orgId: who.orgId, stored } } : {}),
     };
   });
+}
+
+/**
+ * Processes a call and then writes its payload. The write happens after the commit; if the worker
+ * dies in between, the call is redelivered as a duplicate with a pointer and no object behind it.
+ * What the call added can no longer be worked out by then, so its bodies are stored whole: later
+ * payloads that continue it still rebuild.
+ */
+export async function processAndStore(db: Db, record: CallRecord, payload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
+  const result = await processCall(db, record, payload, deps);
+  const vault = deps.payloads;
+  if (!vault) return result;
+  if (result.store) await vault.write(result.store.orgId, record.started_at, result.store.stored);
+  else if (result.duplicate && payload && result.existing?.pointer && !(await vault.exists(result.existing.pointer))) {
+    await vault.write(result.existing.orgId, record.started_at, wholePayload(payload, record.call_id));
+  }
+  return result;
 }

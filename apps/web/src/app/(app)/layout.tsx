@@ -4,6 +4,7 @@ import { switchDevUserAction } from "@/app/actions";
 import { LiveRefresh } from "@/components/live-refresh";
 import { AutoSubmitSelect, Nav } from "@/components/sidebar";
 import { db } from "@/lib/db";
+import { trackingPaused } from "@/lib/queries";
 import { AccessError, devAuthEnabled, getViewer, type Viewer } from "@/lib/viewer";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -19,6 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </main>
     );
   }
+  const paused = await trackingPaused(viewer);
   const everyone = devAuthEnabled()
     ? await db.select({ id: user.id, name: user.name, orgRole: user.orgRole }).from(user).where(eq(user.orgId, viewer.orgId)).orderBy(asc(user.name))
     : [];
@@ -46,7 +48,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           )}
         </div>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+      <main className="flex min-w-0 flex-1 flex-col">
+        {paused && (
+          <p role="status" className="border-b border-line bg-attn-bg px-6 py-2 text-meta text-attn">
+            Tracking is paused. Agent calls are still recorded with their cost, but they are not becoming tasks, and nothing on the boards moves on its own.
+          </p>
+        )}
+        {children}
+      </main>
       <LiveRefresh />
     </div>
   );

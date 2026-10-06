@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the LiteLLM proxy with the Ambient Work callback for local development.
 #   MODE=stub (default)   a stub provider answers model calls, so nothing is billed
-#   MODE=api              real providers, paid by ANTHROPIC_API_KEY / OPENAI_API_KEY / MUSE_API_KEY
+#   MODE=api              real providers, paid by ANTHROPIC_API_KEY / OPENAI_API_KEY / MUSE_API_KEY /
+#                         OPEN_ROUTER_API_KEY
 #   MODE=subscription     real providers, paid by each harness's own subscription login
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,6 +19,7 @@ case "$MODE" in
     export ANTHROPIC_API_KEY=stub ANTHROPIC_API_BASE="http://localhost:$STUB_PORT"
     export OPENAI_API_KEY=stub OPENAI_API_BASE="http://localhost:$STUB_PORT/v1"
     export MUSE_API_KEY=stub MUSE_API_BASE="http://localhost:$STUB_PORT/v1"
+    export OPEN_ROUTER_API_KEY=stub OPEN_ROUTER_API_BASE="http://localhost:$STUB_PORT/v1"
     ;;
   api) ;;
   subscription)

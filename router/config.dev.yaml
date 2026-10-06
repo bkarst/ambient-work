@@ -20,6 +20,13 @@ model_list:
       model: "meta/muse-*"
       api_key: os.environ/MUSE_API_KEY
       api_base: os.environ/MUSE_API_BASE
+  # Any OpenRouter model, asked for as "openrouter/<its OpenRouter name>". Real-model tests use the
+  # free one named by OPEN_ROUTER_MODEL_STRING first, and muse-* as the backup.
+  - model_name: "openrouter/*"
+    litellm_params:
+      model: "openrouter/*"
+      api_key: os.environ/OPEN_ROUTER_API_KEY
+      api_base: os.environ/OPEN_ROUTER_API_BASE
 
 litellm_settings:
   callbacks: ambient_callback.ambient_work

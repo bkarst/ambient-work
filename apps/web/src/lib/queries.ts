@@ -3,6 +3,7 @@ import "server-only";
 import {
   auditLog,
   call,
+  org,
   session,
   signal,
   task,
@@ -19,6 +20,12 @@ import {
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { AccessError, isTeamAdmin, type Viewer } from "./viewer";
+
+/** Whether the viewer's org has its kill switch on: calls are recorded with their cost and boards stand still. */
+export async function trackingPaused(v: Viewer): Promise<boolean> {
+  const [o] = await db.select({ killSwitch: org.killSwitch }).from(org).where(eq(org.id, v.orgId));
+  return !!o?.killSwitch;
+}
 
 export interface TaskFilters {
   teamId?: string;

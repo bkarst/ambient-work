@@ -26,6 +26,8 @@ _HEADER_NAMES = {
     "x-task-id",
     "anthropic-version",
     "anthropic-beta",
+    # The ChatGPT account a Codex plan session runs on: an identifier, not a credential.
+    "chatgpt-account-id",
 }
 _HEADER_PREFIXES = ("x-claude-code-", "x-codex-", "x-opencode-", "x-ambient-work-")
 
@@ -192,6 +194,23 @@ def list_price(model: Any, tokens: dict[str, int]) -> float:
         return 0.0
 
 
+_TAG_PREFIX = "ambient-work:"
+
+
+def overhead_kind(slo: dict, litellm_params: dict) -> str | None:
+    """Which of the product's own clients made the call ("summarizer"), going by its request tags.
+
+    The tags are whatever the caller sent, so the worker trusts this only under the system key.
+    """
+    tags = slo.get("request_tags") or (litellm_params.get("metadata") or {}).get("tags") or []
+    if not isinstance(tags, (list, tuple)):
+        return None
+    ours = [t[len(_TAG_PREFIX) :] for t in tags if isinstance(t, str) and t.startswith(_TAG_PREFIX)]
+    if "overhead" not in ours:
+        return None
+    return next((t for t in ours if t != "overhead"), "other")
+
+
 def is_model_call(kwargs: dict) -> bool:
     """False for pass-through traffic that is not a model request, such as Codex listing models."""
     slo = kwargs.get("standard_logging_object") or {}
@@ -260,8 +279,26 @@ def build_record(
         "litellm_team_id": identity("user_api_key_team_id"),
         "litellm_org_id": identity("user_api_key_org_id"),
         "headers": filter_headers(request.get("headers")),
+        "overhead": overhead_kind(slo, litellm_params),
         "payload_ref": None,
         "error": error,
     }
-    payload = {"request": _as_dict(request.get("body")), "response": _as_dict(response)}
+    payload = {"request": harness_body(_as_dict(request.get("body"))), "response": _as_dict(response)}
     return record, payload
+
+
+def harness_body(body: Any) -> Any:
+    """The request body as the harness sent it, without what LiteLLM adds before the callback sees it.
+
+    LiteLLM attaches `litellm_metadata` and other `litellm_*` fields (on Chat Completions it writes into
+    `metadata` instead): the caller's key and its hash, the requester's IP address and email, budgets
+    and routing details. The pipeline reads none of it, and it does not belong in stored payloads.
+    """
+    if not isinstance(body, dict):
+        return body
+    kept = {key: value for key, value in body.items() if not str(key).startswith("litellm_")}
+    metadata = kept.get("metadata")
+    if isinstance(metadata, dict):
+        # Claude Code's own metadata is one field; everything else in there on any route is LiteLLM's.
+        kept["metadata"] = {"user_id": metadata["user_id"]} if "user_id" in metadata else {}
+    return kept

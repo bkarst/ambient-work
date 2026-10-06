@@ -1,17 +1,20 @@
-"""Where finished calls go after the callback returns: payload storage and the Redis Stream.
+"""Where finished calls go after the callback returns: staged payloads and the Redis Stream.
 
 Nothing here runs on the request path. If Redis is down, records spill to a bounded local file and
 are replayed when it returns; past the bound they are dropped and counted.
+
+Bodies are only staged here, under `staging/<day>/` (see staging.py).
 """
 
 from __future__ import annotations
 
 import gzip
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+
+from .staging import Stager
 
 
 class StreamClient(Protocol):
@@ -28,6 +31,9 @@ class Stats:
     errors: int = 0
     # Traffic that is not a model call, such as a harness listing models through a pass-through route.
     skipped: int = 0
+    # Secrets masked before storage, and bodies withheld because they could not be checked.
+    redacted: int = 0
+    withheld: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return dict(self.__dict__)
@@ -37,26 +43,26 @@ class Stats:
 class Sink:
     redis: StreamClient
     stream: str = "ambient:calls"
-    # None keeps bodies inline in the record: no-storage mode (payload retention 0).
-    payload_dir: Path | None = None
+    # Where bodies are staged. None sends them inline in the record, and nothing touches storage.
+    stager: Stager | None = None
     buffer_path: Path = Path("/tmp/ambient-work/buffer.jsonl")
     buffer_max_bytes: int = 256 * 1024 * 1024
     stream_max_len: int = 1_000_000
     stats: Stats = field(default_factory=Stats)
 
-    def encode(self, record: dict, payload: dict) -> str:
-        """Stores the payload and returns the record as one JSON line. CPU and disk; run off the loop."""
-        if self.payload_dir is None:
+    def encode(self, record: dict, payload: dict | None) -> str:
+        """Stores the payload and returns the record as one JSON line. CPU and disk; run off the loop.
+
+        With no payload the record goes out alone: the call is counted, and nothing else is known of it.
+        """
+        if payload is None:
+            pass
+        elif self.stager is None:
             record["payload"] = payload
         else:
-            day = str(record.get("started_at") or "")[:10] or "undated"
-            path = self.payload_dir / day / f"{record['call_id']}.json.gz"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as f:
-                json.dump(payload, f, separators=(",", ":"), default=str)
-            os.replace(tmp, path)
-            record["payload_ref"] = f"file://{path.resolve()}"
+            key = f"staging/{str(record.get('started_at') or '')[:10] or 'undated'}/{record['call_id']}.json.gz"
+            body = gzip.compress(json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8"), compresslevel=5)
+            record["payload_ref"] = self.stager.stage(key, body)
         return json.dumps(record, separators=(",", ":"), default=str)
 
     async def _xadd(self, line: str) -> None:

@@ -1,0 +1,82 @@
+# Alerts for the targets in spec § Non-functional requirements. Model traffic is never at stake in
+# any of these: the proxy forwards requests whether or not tracking is healthy.
+groups:
+  - name: ambient-capture
+    rules:
+      - alert: AmbientCallRecordsDropped
+        expr: increase(ambient_callback_dropped_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: The callback is dropping call records
+          description: Its in-memory queue or disk buffer is full, so calls are going unrecorded and their cost with them.
+      - alert: AmbientCallbackErrors
+        expr: increase(ambient_callback_errors_total[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: The callback could not build or send some call records
+      - alert: AmbientStreamUnreachable
+        expr: ambient_callback_buffer_bytes > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Call records are being buffered to disk
+          description: The proxy cannot write to the Redis Stream. Records are kept on disk until it can, up to the buffer limit.
+      - alert: AmbientBodiesWithheld
+        expr: increase(ambient_callback_withheld_total[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: Bodies could not be checked for secrets and were not stored
+          description: The calls are still counted with their tokens and cost, but they produce no sessions or tasks.
+      - alert: AmbientUnsupportedLiteLLM
+        expr: ambient_callback_litellm_supported == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: LiteLLM {{ $labels.version }} is outside the range the callback is tested against
+
+  - name: ambient-worker
+    rules:
+      - alert: AmbientWorkerDown
+        expr: absent(ambient_worker_up) or up{job="ambient-worker"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: No worker is processing call records
+      - alert: AmbientQueueLag
+        # The freshness targets are 60 seconds at p95 for a new card and for a status change.
+        expr: ambient_stream_oldest_waiting_seconds > 60
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Call records have waited {{ $value | humanizeDuration }} to be processed
+      - alert: AmbientDeadLetters
+        expr: ambient_stream_dead_letters > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} call records were parked after failing five times"
+          description: They are on the stream's :dead list and are not counted anywhere until replayed.
+      - alert: AmbientSummarizerFailing
+        expr: >
+          sum(rate(ambient_summarizer_requests_total{outcome!="ok"}[15m]))
+            / sum(rate(ambient_summarizer_requests_total[15m])) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: More than a fifth of summarizer requests are failing
+          description: Outcome "truncated" usually means a reasoning model is using the whole output limit; see AMBIENT_SUMMARIZER_REASONING_EFFORT.
+      - alert: AmbientOverheadHigh
+        # Target: 2% or less of routed spend, alert at 1.5%.
+        expr: >
+          sum(increase(ambient_overhead_cost_dollars_total[30d]))
+            / sum(increase(ambient_routed_cost_dollars_total[30d])) > 0.015
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: Summarization and planning cost {{ $value | humanizePercentage }} of routed spend
+      - alert: AmbientKillSwitchOn
+        expr: ambient_kill_switch_orgs > 0
+        for: 1h
+        labels: { severity: info }
+        annotations:
+          summary: The kill switch has been on for over an hour
+          description: Calls are recorded with their cost only. Work done meanwhile never becomes tasks.

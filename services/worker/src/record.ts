@@ -26,6 +26,8 @@ export const callRecordSchema = z.object({
   litellm_team_id: nullableString,
   litellm_org_id: nullableString,
   headers: z.record(z.string(), z.string()).default({}),
+  /** Set when the product's own client tagged the call, such as "summarizer". Trusted only under the system key. */
+  overhead: nullableString,
   /** Pointer into payload storage, or null in no-storage mode. */
   payload_ref: nullableString,
   /** Bodies passed inline: no-storage mode (payload retention 0) and replays. */

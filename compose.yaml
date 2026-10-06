@@ -1,0 +1,180 @@
+# The whole product on one host: proxy, worker, dashboard, and the Postgres, Redis and
+# S3-compatible storage they need.
+#
+#   docker compose up --build                                  real providers, keys from .env
+#   docker compose -f compose.yaml -f compose.stub.yaml up     a stub provider; nothing is billed
+#   docker compose --profile monitoring up                     adds Prometheus on :9090
+#
+# Set these in .env first (Compose reads it for the ${...} below; no container sees the file):
+#   AMBIENT_PAYLOAD_MASTER_KEY   openssl rand -base64 32. Losing it loses the stored payloads.
+#   MINIO_ROOT_PASSWORD          at least 8 characters
+#   LITELLM_MASTER_KEY           sk-… of your choosing
+#
+# Not yet a production deployment. Identity is still the development stub: fixed keys
+# (sk-dev-dana, sk-dev-lee, sk-dev-sam) on the proxy and "viewing as" on the dashboard, with the
+# seeded Acme org. Every published port is therefore bound to this machine only.
+name: ambient-work
+
+x-ambient: &ambient
+  AMBIENT_DATABASE_URL: postgres://ambient:${POSTGRES_PASSWORD:-ambient}@postgres:5432/ambient_work
+  AMBIENT_REDIS_URL: redis://redis:6379
+  AMBIENT_STREAM: ambient:calls
+  # The proxy stages each call's bodies here; the worker stores what the call added and removes them.
+  AMBIENT_PAYLOAD_S3: s3://ambient-payloads/v1
+  AMBIENT_S3_ENDPOINT: http://minio:9000
+  AMBIENT_S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-ambient}
+  AMBIENT_S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: ambient
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ambient}
+      POSTGRES_DB: ambient_work
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ambient -d ambient_work"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    # Call records wait here between the proxy and the worker, so they are kept across restarts.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ambient}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ambient}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mc alias set store http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing store/ambient-payloads
+    restart: "no"
+
+  # Migrations, then the development seed (one org, two teams, three people). The seed does nothing
+  # once an org exists. It goes when teams and members can be managed from the dashboard.
+  migrate:
+    build:
+      context: .
+      target: worker
+    environment: *ambient
+    command: ["sh", "-c", "pnpm db:migrate && pnpm db:seed"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  proxy:
+    build:
+      context: .
+      dockerfile: router/Dockerfile
+    environment:
+      <<: *ambient
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MUSE_API_KEY: ${MUSE_API_KEY:-}
+      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
+      # Records the stream could not take are buffered here until it can.
+      AMBIENT_STATE_DIR: /state
+      AMBIENT_CALLBACK_METRICS_PORT: "9464"
+    volumes:
+      - proxy-state:/state
+    ports:
+      - "127.0.0.1:${PROXY_PORT:-4000}:4000"
+      - "127.0.0.1:9464:9464"
+    depends_on:
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *ambient
+      AMBIENT_PAYLOAD_MASTER_KEY: ${AMBIENT_PAYLOAD_MASTER_KEY:?set AMBIENT_PAYLOAD_MASTER_KEY in .env (openssl rand -base64 32)}
+      AMBIENT_WORKER_METRICS_PORT: "9465"
+      # Summaries are off until a model is named; cards then keep their first prompt as the title.
+      AMBIENT_SUMMARIZER_MODEL: ${AMBIENT_SUMMARIZER_MODEL:-}
+      AMBIENT_PROXY_URL: http://proxy:4000
+      AMBIENT_SYSTEM_KEY: ${AMBIENT_SYSTEM_KEY:-}
+    ports:
+      - "127.0.0.1:9465:9465"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      # `web` once sign-in is built; the production build has no way to sign in yet.
+      target: web-dev
+    environment:
+      AMBIENT_DATABASE_URL: postgres://ambient:${POSTGRES_PASSWORD:-ambient}@postgres:5432/ambient_work
+      AUTH_MODE: dev
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - proxy
+      - worker
+
+volumes:
+  postgres:
+  redis:
+  minio:
+  proxy-state:

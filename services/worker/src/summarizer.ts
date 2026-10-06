@@ -1,26 +1,14 @@
 // Incremental task summaries (spec § Task detection and summarization). A small model, called
 // through the LiteLLM proxy under a system key so its cost lands in the same ledger as overhead.
-// Disabled unless SUMMARIZER_MODEL (or the org's summarizer model) is set; cards then keep their
-// first-prompt titles.
+// Off until the proxy URL and system key are set and a model is named (config.ts); cards then keep
+// their first-prompt titles.
 import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambient/db";
 import { and, asc, desc, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
+import type { SummarizerConfig } from "./config";
+import { metrics } from "./metrics";
+import { redact, redactDeep } from "./redact";
 import { notifyTask } from "./tasks";
-
-export interface SummarizerConfig {
-  proxyUrl: string;
-  apiKey: string;
-  /** Fallback when the org has not chosen a model. */
-  model: string | null;
-  fetch?: typeof fetch;
-}
-
-export function summarizerConfigFromEnv(): SummarizerConfig | null {
-  const proxyUrl = process.env.LITELLM_PROXY_URL;
-  const apiKey = process.env.LITELLM_SYSTEM_KEY;
-  if (!proxyUrl || !apiKey) return null;
-  return { proxyUrl, apiKey, model: process.env.SUMMARIZER_MODEL ?? null };
-}
 
 export const summarySchema = z.object({
   title: z.string().min(1).max(80),
@@ -66,24 +54,32 @@ export async function buildDigest(db: Db, taskId: string): Promise<{ digest: str
     `Branch: ${t.branches.at(-1) ?? "unknown"}`,
     `Status: ${t.status}`,
     "",
-    "New user prompts:",
-    // ~1,000 tokens each
-    ...prompts.map((p, i) => `${i + 1}. ${cut(p.prompt ?? "", 4000)}`),
+    "New user prompts, each with the agent's closing reply:",
+    // ~1,000 tokens each. Without the replies of earlier turns the model has the goal but not what
+    // was done about it, and makes the approach up.
+    ...prompts.flatMap((p, i) => [
+      `${i + 1}. ${cut(p.prompt ?? "", 4000)}`,
+      ...(p.reply && p !== turns[0] ? [`   Agent: ${cut(p.reply, 600)}`] : []),
+    ]),
     "",
     `Last assistant message: ${cut(turns[0]?.reply ?? "(none)", 2000)}`,
     "",
     `Signals since the last summary: ${signals.map((s) => `${s.kind}${s.partial ? " (partial)" : ""}=${s.outcome}`).join(", ") || "(none)"}`,
   ];
-  return { digest: lines.join("\n"), orgId: t.orgId, teamId: t.teamId };
+  // Masked before it leaves for the model, whatever was stored.
+  return { digest: redact(lines.join("\n")), orgId: t.orgId, teamId: t.teamId };
 }
 
 async function complete(cfg: SummarizerConfig, model: string, digest: string) {
+  const effort = cfg.reasoningEffort ?? "none";
   const res = await (cfg.fetch ?? fetch)(`${cfg.proxyUrl.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({
       model,
       max_tokens: 400,
+      // The proxy drops the parameter for models that have no such setting.
+      ...(effort ? { reasoning_effort: effort, drop_params: true } : {}),
       messages: [
         { role: "system", content: SYSTEM },
         { role: "user", content: digest },
@@ -93,13 +89,14 @@ async function complete(cfg: SummarizerConfig, model: string, digest: string) {
   });
   if (!res.ok) throw new Error(`summarizer HTTP ${res.status}`);
   const body = (await res.json()) as {
-    choices?: { message?: { content?: string } }[];
+    choices?: { finish_reason?: string; message?: { content?: string } }[];
     usage?: { total_tokens?: number };
   };
   const text = body.choices?.[0]?.message?.content ?? "";
   const json = /\{[\s\S]*\}/.exec(text)?.[0];
   return {
     parsed: summarySchema.safeParse(json ? safeJson(json) : null),
+    truncated: body.choices?.[0]?.finish_reason === "length",
     tokens: body.usage?.total_tokens ?? 0,
     cost: Number(res.headers.get("x-litellm-response-cost") ?? 0) || 0,
   };
@@ -125,10 +122,25 @@ export async function summarizeTask(db: Db, cfg: SummarizerConfig, taskId: strin
   let tokens = 0;
   let cost = 0;
   for (let attempt = 0; attempt < 2 && !out; attempt++) {
-    const res = await complete(cfg, model, built.digest);
+    const started = performance.now();
+    const res = await complete(cfg, model, built.digest).catch((err: unknown) => {
+      metrics.summaries.inc(1, { outcome: "error" });
+      metrics.summarySeconds.inc((performance.now() - started) / 1000);
+      throw err;
+    });
+    metrics.summaries.inc(1, { outcome: res.parsed.success ? "ok" : res.truncated ? "truncated" : "invalid" });
+    metrics.summarySeconds.inc((performance.now() - started) / 1000);
+    metrics.summaryTokens.inc(res.tokens);
+    metrics.summaryCost.inc(res.cost);
     tokens += res.tokens;
     cost += res.cost;
-    if (res.parsed.success) out = res.parsed.data;
+    // The model's own output is scanned too: it can repeat, or make up, something that looks like a secret.
+    if (res.parsed.success) out = redactDeep(res.parsed.data);
+    else if (res.truncated) {
+      // The same request would be cut off again, so a retry only doubles the overhead.
+      console.warn(`[summarizer] ${model} hit the output limit before finishing; if it is a reasoning model, check AMBIENT_SUMMARIZER_REASONING_EFFORT`);
+      break;
+    }
   }
 
   await db.transaction(async (tx) => {
@@ -165,16 +177,28 @@ export async function summarizeTask(db: Db, cfg: SummarizerConfig, taskId: strin
   return out;
 }
 
+/** How long a sweep holds a task. A model call can outlast the sweep interval, and other workers sweep too. */
+const CLAIM_MS = 5 * 60_000;
+
 /** Summarizes every task whose debounce has elapsed. Run on a short interval by the worker. */
 export async function sweepSummaries(db: Db, cfg: SummarizerConfig, now = new Date(), limit = 20): Promise<number> {
   const due = await db
     .select({ id: task.id })
     .from(task)
-    .where(and(isNotNull(task.summaryDueAt), lte(task.summaryDueAt, now)))
+    .innerJoin(org, eq(org.id, task.orgId))
+    // An org with its kill switch on gets no summaries; its tasks stay due and are picked up when it is lifted.
+    .where(and(isNotNull(task.summaryDueAt), lte(task.summaryDueAt, now), eq(org.killSwitch, false)))
     .orderBy(asc(task.summaryDueAt))
     .limit(limit);
   let done = 0;
   for (const { id } of due) {
+    // Claim it by pushing its due time out, so an overlapping sweep does not pay for the same summary.
+    const claimed = await db
+      .update(task)
+      .set({ summaryDueAt: new Date(now.getTime() + CLAIM_MS) })
+      .where(and(eq(task.id, id), isNotNull(task.summaryDueAt), lte(task.summaryDueAt, now)))
+      .returning({ id: task.id });
+    if (!claimed.length) continue;
     try {
       if (await summarizeTask(db, cfg, id)) done++;
     } catch (err) {

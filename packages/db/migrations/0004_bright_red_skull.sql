@@ -1,0 +1,1 @@
+ALTER TABLE "org" ADD COLUMN "payload_key" text;

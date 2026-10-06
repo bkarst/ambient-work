@@ -1,0 +1,121 @@
+{
+  "about": [
+    "The one definition of what counts as a secret (spec: Privacy, security and retention, Redaction).",
+    "Loaded by router/ambient_work_callback/redact.py, which masks before anything is stored, and by services/worker/src/redact.ts, which masks what the worker writes and sends. vectors.json beside this file is run by both test suites.",
+    "Rules apply in order: specific tokens first, so the broader rules after them find those already masked.",
+    "pattern: a regular expression in the syntax Python and JavaScript share, matched as ASCII. No flags: a rule marked lowered is written in lower case and matched against the text with A-Z lowered. Whitespace is spelled out, since the two languages disagree on what \\s covers.",
+    "group: which group is the secret; 0 is the whole match. literals: at least one must be present (in the lowered text for a lowered rule) or the pattern is skipped; they are a cheap test and must never change a result.",
+    "generated: mask only a value with a letter, a digit and at least minEntropy bits of entropy per character, and not followed by an opening parenthesis.",
+    "Every pattern starts from a literal, so a megabyte of base64 costs one pass and no backtracking. Keep it so."
+  ],
+  "mask": "[REDACTED:{kind}]",
+  "minLength": 12,
+  "minEntropy": 3.0,
+  "rules": [
+    {
+      "kind": "private-key",
+      "pattern": "-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\\s\\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----",
+      "group": 0,
+      "literals": [
+        "PRIVATE KEY-----"
+      ]
+    },
+    {
+      "kind": "aws-access-key",
+      "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
+      "group": 0,
+      "literals": [
+        "AKIA",
+        "ASIA"
+      ]
+    },
+    {
+      "kind": "github-token",
+      "pattern": "\\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})",
+      "group": 0,
+      "literals": [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_"
+      ]
+    },
+    {
+      "kind": "slack-token",
+      "pattern": "\\bxox[abeoprs]-[A-Za-z0-9-]{10,255}",
+      "group": 0,
+      "literals": [
+        "xox"
+      ]
+    },
+    {
+      "kind": "google-api-key",
+      "pattern": "\\bAIza[0-9A-Za-z_-]{35}",
+      "group": 0,
+      "literals": [
+        "AIza"
+      ]
+    },
+    {
+      "kind": "stripe-key",
+      "pattern": "\\b[sr]k_(?:live|test)_[0-9A-Za-z]{16,255}",
+      "group": 0,
+      "literals": [
+        "k_live_",
+        "k_test_"
+      ]
+    },
+    {
+      "kind": "api-key",
+      "why": "A digit somewhere, or CSS class names such as sk-spinner-three-bounce-delay would match.",
+      "pattern": "\\bsk-(?=[A-Za-z0-9_-]{0,255}[0-9])[A-Za-z0-9_-]{20,255}",
+      "group": 0,
+      "literals": [
+        "sk-"
+      ]
+    },
+    {
+      "kind": "jwt",
+      "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}",
+      "group": 0,
+      "literals": [
+        "eyJ"
+      ]
+    },
+    {
+      "kind": "url-password",
+      "pattern": "://[^ \\t\\r\\n/:@]{1,64}:([^ \\t\\r\\n/@]{3,256})@",
+      "group": 1,
+      "literals": [
+        "://"
+      ]
+    },
+    {
+      "kind": "bearer-token",
+      "lowered": true,
+      "pattern": "\\bbearer[ \\t\\r\\n]+([a-z0-9._~+/=-]{20,})",
+      "group": 1,
+      "literals": [
+        "bearer"
+      ]
+    },
+    {
+      "kind": "secret",
+      "why": "A value assigned to a name that says it is a secret. Names alone are too common in code (token = parse(next)), so the value must also look generated, and must not be a function call.",
+      "lowered": true,
+      "generated": true,
+      "pattern": "(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[a-z0-9_]{0,20}[\"']?[ \\t\\r\\n]{0,3}[:=][ \\t\\r\\n]{0,3}[\"']?([^ \\t\\r\\n\"',;&(){}<>]{12,512})",
+      "group": 1,
+      "literals": [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "key",
+        "credential"
+      ]
+    }
+  ]
+}

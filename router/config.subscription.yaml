@@ -5,6 +5,7 @@
 # usage counts against that person's plan. The proxy identifies the caller from a separate header:
 #   ANTHROPIC_BASE_URL=http://localhost:4000
 #   ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer sk-dev-dana"
+#   ENABLE_TOOL_SEARCH=true   (without it Claude Code sends every tool definition on every call)
 # Do not set ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or apiKeyHelper: any of them replaces the
 # subscription login (spec § Risks and open questions: subscription-authenticated traffic).
 model_list:
@@ -27,5 +28,9 @@ general_settings:
     - path: "/codex"
       target: "https://chatgpt.com/backend-api/codex"
       forward_headers: true
+      # Forwarding sends every request header upstream, the caller's router key included. A header
+      # set here replaces the caller's, so the key itself never leaves the proxy.
+      headers:
+        x-litellm-api-key: "removed-by-router"
       include_subpath: true
       auth: true

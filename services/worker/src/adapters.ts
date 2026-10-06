@@ -26,13 +26,24 @@ export interface HarnessAdapter {
   isAuxiliary(transcript: Transcript): boolean;
   /** Text the harness injects into user messages that the user did not write. */
   userText(text: string): string;
+  /** Drops whole text parts of a user message that can only be told apart by their neighbours. */
+  userTexts?(texts: string[]): string[];
   context(transcript: Transcript): WorkContext;
+  /** The provider account the harness is signed in to, which plan traffic carries. An identifier, never a credential. */
+  account?(record: CallRecord, body: unknown): string | null;
+  /** The harness's own id for the turn a call belongs to, the same on every call of that turn. */
+  turnId?(record: CallRecord, body: unknown): string | null;
 }
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+// Claude Code 2.1.291 compacts by resending the conversation, tools included, with this instruction
+// appended to the newest user message.
+const CLAUDE_COMPACTION = /Your task is to create a detailed summary of the conversation so far/;
+const startsWith = (text: string | undefined, tag: string) => !!text && text.trimStart().startsWith(tag);
 
 const claudeCode: HarnessAdapter = {
   id: "claude_code",
@@ -66,10 +77,15 @@ const claudeCode: HarnessAdapter = {
       parentAgentId: h["x-claude-code-parent-agent-id"] ?? null,
     };
   },
-  isAuxiliary: (t) => !t.hasTools,
+  isAuxiliary(t) {
+    if (!t.hasTools) return true;
+    const newest = t.messages[t.messages.length - 1];
+    return newest?.role === "user" && newest.parts.some((p) => p.type === "text" && CLAUDE_COMPACTION.test(p.text));
+  },
   userText(text) {
     const stripped = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
-    if (/^(<task-notification>|<local-command-|Caveat: The messages below|\[Request interrupted by user)/.test(stripped)) return "";
+    // The last entry is the summary a compaction leaves as the first message of the rewritten history.
+    if (/^(<task-notification>|<local-command-|Caveat: The messages below|\[Request interrupted by user|This session is being continued from a previous conversation)/.test(stripped)) return "";
     // Slash commands arrive wrapped; keep the command and its arguments.
     const cmd = /<command-name>([\s\S]*?)<\/command-name>/.exec(stripped);
     if (cmd) {
@@ -77,6 +93,22 @@ const claudeCode: HarnessAdapter = {
       return `${cmd[1].trim()} ${args.trim()}`.trim();
     }
     return stripped;
+  },
+  userTexts(texts) {
+    // A command Claude Code ran itself, such as /compact, is recorded as a caveat, the command and
+    // its output, ahead of whatever the user types next. None of the three is a prompt.
+    return texts.filter(
+      (t, i) => !(startsWith(t, "<command-name>") && (startsWith(texts[i + 1], "<local-command-stdout>") || startsWith(texts[i - 1], "<local-command-caveat>"))),
+    );
+  },
+  account(_record, body) {
+    if (!isObj(body) || !isObj(body.metadata) || typeof body.metadata.user_id !== "string") return null;
+    try {
+      const id = (JSON.parse(body.metadata.user_id) as Obj).account_uuid;
+      return typeof id === "string" ? id : null;
+    } catch {
+      return null;
+    }
   },
   context(t) {
     // The environment block has moved between releases: older ones put it in the system prompt,
@@ -134,6 +166,19 @@ const codex: HarnessAdapter = {
       .map((p) => (p.type === "text" ? p.text : ""))
       .join("\n")}`;
     return { cwd: /<cwd>([^<]+)<\/cwd>/.exec(all)?.[1].trim() ?? null, branch: null };
+  },
+  // Not yet seen in a stored capture: the header is in the pass-through test fixture only.
+  account: (record) => record.headers["chatgpt-account-id"] ?? null,
+  // 0.157 sends one turn_id on every call of a turn, in the turn metadata header and in the body.
+  turnId(record, body) {
+    try {
+      const meta = JSON.parse(record.headers["x-codex-turn-metadata"] ?? "") as Obj;
+      if (typeof meta.turn_id === "string") return meta.turn_id;
+    } catch {
+      // header absent or not JSON
+    }
+    const meta = isObj(body) && isObj(body.client_metadata) ? body.client_metadata : null;
+    return meta && typeof meta.turn_id === "string" ? meta.turn_id : null;
   },
 };
 

@@ -1,0 +1,11 @@
+# Secrets, captured bodies and anything a build can recreate stay out of images.
+.env
+.env.*
+var/
+.git/
+**/node_modules/
+**/.next/
+router/
+spec/
+*.md
+# The worker reads packages/redaction/rules.json; it is under packages/ and so is kept.

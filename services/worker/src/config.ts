@@ -1,0 +1,86 @@
+// The worker's settings, read from the environment once at start. Nothing else in the worker
+// reads process.env. Names are prefixed AMBIENT_ because LiteLLM loads the same .env file and
+// takes bare names such as DATABASE_URL or AWS_* for itself.
+import { z } from "zod";
+
+const optional = z.string().trim().optional().transform((v) => v || undefined);
+
+const schema = z.object({
+  AMBIENT_REDIS_URL: optional,
+  AMBIENT_STREAM: optional,
+  AMBIENT_PAYLOAD_DIR: optional,
+  AMBIENT_PAYLOAD_S3: optional,
+  AMBIENT_S3_ENDPOINT: optional,
+  AMBIENT_S3_REGION: optional,
+  AMBIENT_S3_ACCESS_KEY_ID: optional,
+  AMBIENT_S3_SECRET_ACCESS_KEY: optional,
+  AMBIENT_PAYLOAD_MASTER_KEY: optional,
+  AMBIENT_KEEP_STAGED: optional,
+  AMBIENT_WORKER_METRICS_PORT: optional,
+  AMBIENT_SYSTEM_USER_ID: optional,
+  AMBIENT_PROXY_URL: optional,
+  AMBIENT_SYSTEM_KEY: optional,
+  AMBIENT_SUMMARIZER_MODEL: optional,
+  // An empty value is meaningful here (send no reasoning setting), so it is not folded into "unset".
+  AMBIENT_SUMMARIZER_REASONING_EFFORT: z.string().trim().optional(),
+});
+
+export interface S3Config {
+  endpoint?: string;
+  region: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+}
+
+export interface SummarizerConfig {
+  proxyUrl: string;
+  apiKey: string;
+  /** Fallback when the org has not chosen a model. */
+  model: string | null;
+  /**
+   * Sent as `reasoning_effort`; "none" unless set, and an empty string leaves the parameter out.
+   * A reasoning model otherwise spends the whole output limit thinking and the summary comes back cut off.
+   */
+  reasoningEffort?: string;
+  fetch?: typeof fetch;
+}
+
+export interface Config {
+  redisUrl: string;
+  /** Redis Stream the callback writes call records to. */
+  stream: string;
+  /** Where payloads go: a bucket (`s3://bucket/prefix`) wins over a directory. Neither means none are kept. */
+  payloads: { bucket?: string; dir?: string; s3: S3Config; masterKey?: string };
+  /** Development only: leave the staged full bodies in place after processing, to study a capture. */
+  keepStaged: boolean;
+  /** 0 serves no metrics. */
+  metricsPort: number;
+  /** LiteLLM user id of the product's own key. Only its calls can be overhead. */
+  systemUserId: string;
+  /** Null while no proxy URL and system key are set: cards then keep their first prompt as the title. */
+  summarizer: SummarizerConfig | null;
+}
+
+export const DEFAULT_STREAM = "ambient:calls";
+export const DEFAULT_SYSTEM_USER_ID = "ambient-work-system";
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const e = schema.parse(env);
+  return {
+    redisUrl: e.AMBIENT_REDIS_URL ?? "redis://localhost:6379",
+    stream: e.AMBIENT_STREAM ?? DEFAULT_STREAM,
+    payloads: {
+      bucket: e.AMBIENT_PAYLOAD_S3,
+      dir: e.AMBIENT_PAYLOAD_DIR,
+      s3: { endpoint: e.AMBIENT_S3_ENDPOINT, region: e.AMBIENT_S3_REGION ?? "us-east-1", accessKeyId: e.AMBIENT_S3_ACCESS_KEY_ID, secretAccessKey: e.AMBIENT_S3_SECRET_ACCESS_KEY },
+      masterKey: e.AMBIENT_PAYLOAD_MASTER_KEY,
+    },
+    keepStaged: e.AMBIENT_KEEP_STAGED === "1",
+    metricsPort: Number(e.AMBIENT_WORKER_METRICS_PORT) || 0,
+    systemUserId: e.AMBIENT_SYSTEM_USER_ID ?? DEFAULT_SYSTEM_USER_ID,
+    summarizer:
+      e.AMBIENT_PROXY_URL && e.AMBIENT_SYSTEM_KEY
+        ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? null, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
+        : null,
+  };
+}

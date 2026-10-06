@@ -7,6 +7,7 @@ for Claude Code- and Codex-shaped requests to complete through the proxy without
 """
 
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -138,5 +139,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 4010
-    print(f"stub provider on http://localhost:{port}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    # This machine only, unless another container has to reach it.
+    host = os.environ.get("STUB_HOST", "127.0.0.1")
+    print(f"stub provider on http://{host}:{port}", flush=True)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

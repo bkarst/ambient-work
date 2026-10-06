@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pickAdapter } from "../src/adapters";
 import { callRecordSchema, type CallRecord } from "../src/record";
 import { flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
+import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
 import { extractSignals } from "../src/signals";
 import { advance, fallbackTitle, newTurnPrompt } from "../src/turns";
 
@@ -21,7 +22,38 @@ describe("Claude Code adapter", () => {
     expect(adapter.id).toBe("claude_code");
     const t = adapter.transcript(sub, sub.payload!.request);
     expect(adapter.session(sub, sub.payload!.request, t)).toEqual({
-      sessionId: "5f0c2a9e-1111-4c0a-9d6e-000000000001", inferred: false, agentId: "agent-a1", parentAgentId: "main",
+      sessionId: "5f0c2a9e-1111-4c0a-9d6e-000000000001", inferred: false, agentId: "agent-a1", parentAgentId: null,
+    });
+  });
+
+  it("reads the plan account from metadata.user_id", () => {
+    const adapter = pickAdapter(main[0], main[0].payload!.request);
+    expect(adapter.account?.(main[0], main[0].payload!.request)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(adapter.account?.(main[0], { metadata: { user_id: "user_abc_session_1" } })).toBeNull();
+  });
+
+  describe("compaction, as captured from 2.1.291", () => {
+    const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-9999-4c0a-9d6e-000000000009", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/Users/dana/src/payments-api" });
+    s.prompt("Fix the failing test.").agent("", [edit("calc.py"), bash("pytest -q", "2 passed in 0.01s")]).agent("Fixed.");
+    s.compact().prompt("Now add a subtract function.").agent("Added.");
+    const [, , compaction, next] = s.records;
+    const adapter = pickAdapter(compaction, compaction.payload!.request);
+
+    it("classes the compaction call as auxiliary although it carries the tool list", () => {
+      const t = adapter.transcript(compaction, compaction.payload!.request);
+      expect(t.hasTools).toBe(true);
+      expect(adapter.isAuxiliary(t)).toBe(true);
+      expect(adapter.isAuxiliary(adapter.transcript(next, next.payload!.request))).toBe(false);
+    });
+
+    it("takes the next prompt without the /compact record in front of it", () => {
+      const t = adapter.transcript(next, next.payload!.request);
+      expect(newTurnPrompt(t.messages, t.messages.slice(-1), adapter)).toBe("Now add a subtract function.");
+    });
+
+    it("does not read the summary that replaces the history as a prompt", () => {
+      const t = adapter.transcript(next, next.payload!.request);
+      expect(newTurnPrompt(t.messages.slice(0, 1), t.messages.slice(0, 1), adapter)).toBeNull();
     });
   });
 

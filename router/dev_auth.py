@@ -13,6 +13,8 @@ DEV_KEYS = {
     "sk-dev-sam": ("user-sam", "team-web"),
     # A key with no user behind it, to exercise the Unattributed queue.
     "sk-dev-unknown": (None, None),
+    # The product's own key (the summarizer). The worker counts a call as overhead only under this user.
+    "sk-dev-system": ("ambient-work-system", None),
 }
 
 

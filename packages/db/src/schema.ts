@@ -25,6 +25,8 @@ export type OrgRole = "owner" | "admin" | "viewer";
 export type TeamRole = "admin" | "member" | "viewer";
 export type PromptVisibility = "summaries" | "owner" | "team";
 export type CostState = "estimated" | "reconciled" | "final";
+/** Calls the product makes itself; their cost is overhead, kept apart from task cost. */
+export type OverheadKind = "summarizer" | "planning" | "other";
 export type SignalKind = "test_run" | "edit" | "commit" | "push" | "pr_opened" | "pr_merged" | "deploy";
 export type SignalSource = "transcript" | "hook" | "otel" | "github";
 export type LinkMethod = "key" | "branch" | "mcp" | "suggestion" | "auto";
@@ -76,8 +78,15 @@ export interface TaskSuggestion {
   summaryId: string;
 }
 
-/** Per-agent incremental parse position within a session's resent conversation. */
-export type HighWater = Record<string, { count: number; hash: string; at: string }>;
+/**
+ * Per agent, where its resent conversation stood at the last call: how far it has been parsed,
+ * and, when that call's payload was stored, what the next call needs in order to store only what
+ * it adds (the conversation's raw length, hashes of its large fields, and the payload's pointer).
+ */
+export type HighWater = Record<
+  string,
+  { count: number; hash: string; at: string; stored?: { raw: number; stat: Record<string, string>; ptr: string } }
+>;
 
 const id = () => uuid("id").primaryKey().default(sql`gen_random_uuid()`);
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -90,6 +99,14 @@ export const org = pgTable("org", {
   ssoConfig: jsonb("sso_config"),
   metadataRetentionDays: integer("metadata_retention_days").notNull().default(396),
   payloadRetentionDays: integer("payload_retention_days").notNull().default(30),
+  /** The org's payload encryption key, wrapped by the deployment's master key. */
+  payloadKey: text("payload_key"),
+  /**
+   * The kill switch (spec § Testing strategy, Safe rollout). While on, the router is plain
+   * pass-through with cost capture: calls are recorded with their tokens and cost and nothing else
+   * happens to them. No sessions, turns, tasks, status changes, summaries or stored bodies.
+   */
+  killSwitch: boolean("kill_switch").notNull().default(false),
   summarizerModel: text("summarizer_model"),
   planningModel: text("planning_model"),
   contractedRates: jsonb("contracted_rates"),
@@ -196,6 +213,8 @@ export const session = pgTable(
     harness: text("harness").$type<Harness>().notNull(),
     externalSessionId: text("external_session_id").notNull(),
     inferred: boolean("inferred").notNull().default(false),
+    /** The provider account a plan session ran on, as the harness reported it. */
+    providerAccountId: text("provider_account_id"),
     repo: text("repo"),
     branch: text("branch"),
     cwd: text("cwd"),
@@ -273,6 +292,8 @@ export const turn = pgTable(
     sessionId: uuid("session_id").notNull().references(() => session.id),
     taskId: uuid("task_id").references(() => task.id),
     sequence: integer("sequence").notNull(),
+    /** The harness's own turn id, where it sends one. */
+    externalTurnId: text("external_turn_id"),
     /** Raw-payload class data: subject to payload retention, shown only at the team's prompt visibility level. */
     promptText: text("prompt_text"),
     promptPointer: text("prompt_pointer"),
@@ -311,6 +332,8 @@ export const call = pgTable(
     latencyMs: integer("latency_ms"),
     status: text("status").$type<"success" | "failure">().notNull(),
     auxiliary: boolean("auxiliary").notNull().default(false),
+    /** Null for routed harness traffic. */
+    overhead: text("overhead").$type<OverheadKind>(),
     payloadPointer: text("payload_pointer"),
     startedAt: ts("started_at").notNull(),
     endedAt: ts("ended_at"),
@@ -319,7 +342,8 @@ export const call = pgTable(
     uniqueIndex("call_litellm").on(t.orgId, t.litellmCallId),
     index("call_task").on(t.taskId),
     index("call_session").on(t.sessionId, t.startedAt),
-    index("call_unattributed").on(t.orgId, t.startedAt).where(sql`${t.userId} is null`),
+    index("call_unattributed").on(t.orgId, t.startedAt).where(sql`${t.userId} is null and ${t.overhead} is null`),
+    index("call_overhead").on(t.orgId, t.startedAt).where(sql`${t.overhead} is not null`),
   ],
 );
 

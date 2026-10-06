@@ -1,0 +1,24 @@
+# A stand-in model provider, so the stack runs end to end with no provider key and nothing billed:
+#   docker compose -f compose.yaml -f compose.stub.yaml up --build
+services:
+  stub:
+    build:
+      context: .
+      dockerfile: router/Dockerfile
+    command: ["python", "dev/stub_provider.py", "4010"]
+    environment:
+      STUB_HOST: 0.0.0.0
+
+  proxy:
+    environment:
+      ANTHROPIC_API_KEY: stub
+      ANTHROPIC_API_BASE: http://stub:4010
+      OPENAI_API_KEY: stub
+      OPENAI_API_BASE: http://stub:4010/v1
+      MUSE_API_KEY: stub
+      MUSE_API_BASE: http://stub:4010/v1
+      OPEN_ROUTER_API_KEY: stub
+      OPEN_ROUTER_API_BASE: http://stub:4010/v1
+    depends_on:
+      stub:
+        condition: service_started

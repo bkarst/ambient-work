@@ -13,7 +13,8 @@
     "migrate": "tsx --env-file-if-exists=../../.env src/migrate.ts",
     "seed": "tsx --env-file-if-exists=../../.env src/seed.ts",
     "typecheck": "tsc --noEmit",
-    "reset": "tsx --env-file-if-exists=../../.env src/reset.ts"
+    "reset": "tsx --env-file-if-exists=../../.env src/reset.ts",
+    "kill-switch": "tsx --env-file-if-exists=../../.env src/kill-switch.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.3",

@@ -84,6 +84,7 @@ abstract class Sim {
       litellm_team_id: this.opts.litellmTeamId,
       litellm_org_id: null,
       headers: { ...o.headers, ...this.opts.headers },
+      overhead: null,
       payload_ref: null,
       payload: structuredClone({ request: o.request, response: o.response }),
       error: null,
@@ -98,25 +99,31 @@ const CLAUDE_TOOLS = ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Agent"].
   input_schema: { type: "object" },
 }));
 
+// What Claude Code 2.1.291 appends to the newest user message to compact a conversation.
+const COMPACT_INSTRUCTION =
+  "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n- Do NOT use Read, Bash, Grep, Glob, Edit, Write, or ANY other tool.\n- Your entire response must be plain text: an <analysis> block followed by a <summary> block.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions.";
+
 export class ClaudeCodeSim extends Sim {
   private messages: Obj[] = [];
   private toolSeq = 0;
+  private compacted = false;
 
   private headers(agent?: { id: string; parent?: string }): Record<string, string> {
     return {
-      "user-agent": "claude-cli/2.1.290 (external, cli)",
+      "user-agent": "claude-cli/2.1.291 (external, cli)",
       "x-app": "cli",
       "anthropic-version": "2023-06-01",
       "x-claude-code-session-id": this.opts.sessionId,
-      ...(agent ? { "x-claude-code-agent-id": agent.id, "x-claude-code-parent-agent-id": agent.parent ?? "main" } : {}),
+      // A subagent started by the main conversation sends its own id and no parent id.
+      ...(agent ? { "x-claude-code-agent-id": agent.id, ...(agent.parent ? { "x-claude-code-parent-agent-id": agent.parent } : {}) } : {}),
     };
   }
 
-  // Shapes below follow a captured Claude Code 2.1.290 session: a billing-header block first in
+  // Shapes below follow captured Claude Code 2.1.290 and 2.1.291 sessions: a billing-header block first in
   // `system`, and the environment sent as <system-reminder> parts of the first user message.
   private system(): Obj[] {
     return [
-      { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.290.6b0; cc_entrypoint=cli;" },
+      { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.291.6b0; cc_entrypoint=cli;" },
       { type: "text", text: "You are Claude Code, Anthropic's official CLI for Claude.", cache_control: { type: "ephemeral", ttl: "1h" } },
     ];
   }
@@ -143,7 +150,8 @@ export class ClaudeCodeSim extends Sim {
         system: this.system(),
         ...(o.tools === false ? {} : { tools: CLAUDE_TOOLS }),
         messages,
-        metadata: { user_id: JSON.stringify({ device_id: "dev", session_id: this.opts.sessionId }) },
+        // On a plan sign-in the account is in here too.
+        metadata: { user_id: JSON.stringify({ device_id: "dev", account_uuid: deterministicId(`account:${this.opts.litellmUserId}`), session_id: this.opts.sessionId }) },
       },
       response: { id: `msg_${this.n}`, type: "message", role: "assistant", model, content: response, stop_reason: response.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn" },
       outputChars: JSON.stringify(response).length,
@@ -152,14 +160,44 @@ export class ClaudeCodeSim extends Sim {
 
   /** The user types a prompt. Claude Code wraps it with injected reminders. */
   prompt(text: string): this {
+    const afterCompact = this.compacted;
+    this.compacted = false;
     this.messages.push({
       role: "user",
       content: [
-        ...(this.messages.length ? [] : [this.environment()]),
+        // After a compaction the environment is sent again, in the message that carries the next prompt.
+        ...(this.messages.length && !afterCompact ? [] : [this.environment()]),
         { type: "text", text: "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n# currentDate\nToday.\n</system-reminder>" },
+        ...(afterCompact
+          ? [
+              { type: "text", text: "<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>\n" },
+              { type: "text", text: "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>\n" },
+              { type: "text", text: "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>\n" },
+            ]
+          : []),
         { type: "text", text },
       ],
     });
+    return this;
+  }
+
+  /**
+   * The user runs /compact. One call resends the conversation up to its newest user message, tools
+   * included, with the instruction to summarize appended to that message; the history is then
+   * replaced by the summary, the last reply and a reminder of files read.
+   */
+  compact(summary = "1. Primary Request and Intent:\n   The user asked for a fix."): this {
+    const messages = structuredClone(this.messages);
+    while (messages.length && messages[messages.length - 1].role !== "user") messages.pop();
+    (messages[messages.length - 1].content as Obj[]).push({ type: "text", text: COMPACT_INSTRUCTION });
+    this.call(messages, [{ type: "text", text: `<analysis>\nThe conversation consists of one request.\n</analysis>\n\n<summary>\n${summary}\n</summary>` }]);
+    const lastReply = this.messages.findLast((m) => m.role === "assistant");
+    this.messages = [
+      { role: "user", content: [{ type: "text", text: `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n${summary}` }] },
+      ...(lastReply ? [lastReply] : []),
+      { role: "user", content: [{ type: "text", text: "<system-reminder>\nCalled the Read tool with the following input: {\"file_path\":\"calc.py\"}\n</system-reminder>" }] },
+    ];
+    this.compacted = true;
     return this;
   }
 
@@ -210,6 +248,7 @@ export class ClaudeCodeSim extends Sim {
 export class CodexSim extends Sim {
   private input: Obj[] = [];
   private toolSeq = 0;
+  private turnSeq = 0;
 
   constructor(opts: SimOptions) {
     super(opts);
@@ -225,6 +264,13 @@ export class CodexSim extends Sim {
   }
 
   prompt(text: string): this {
+    this.input.push({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    this.turnSeq++;
+    return this;
+  }
+
+  /** Text that reaches the model as a user message inside the turn already running. */
+  inject(text: string): this {
     this.input.push({ type: "message", role: "user", content: [{ type: "input_text", text }] });
     return this;
   }
@@ -258,7 +304,8 @@ export class CodexSim extends Sim {
         });
       }
     }
-    const metadata = { session_id: this.opts.sessionId, thread_id: this.opts.sessionId, turn_id: `turn-${this.n}` };
+    // One turn_id for every call of a turn, as captured.
+    const metadata = { session_id: this.opts.sessionId, thread_id: this.opts.sessionId, turn_id: `turn-${this.opts.sessionId.slice(0, 6)}-${this.turnSeq}` };
     this.emit({
       route: "/codex/responses",
       callType: "pass_through_endpoint",

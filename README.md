@@ -28,7 +28,23 @@ pnpm replay --via-proxy http://localhost:4000
 ```
 
 To point a real harness at the dev proxy, use one of the dev keys in `router/dev_auth.py`
-(`sk-dev-dana`, `sk-dev-lee`, `sk-dev-sam`) and start the proxy with `MODE=api` (real provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MUSE_API_KEY`) or `MODE=subscription` (the harness's own plan login; see `router/config.subscription.yaml`).
+(`sk-dev-dana`, `sk-dev-lee`, `sk-dev-sam`) and start the proxy with `MODE=api` (real provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MUSE_API_KEY` or `OPEN_ROUTER_API_KEY`) or `MODE=subscription` (the harness's own plan login; see `router/config.subscription.yaml`).
+
+### Summaries from a real model
+
+Without a summarizer model, cards keep their first prompt as the title. To turn summaries on against
+the free OpenRouter model the dev proxy routes (any model asked for as `openrouter/<name>`):
+
+```sh
+MODE=api router/dev-proxy.sh         # needs OPEN_ROUTER_API_KEY in .env
+set -a; . ./.env; set +a
+AMBIENT_PROXY_URL=http://localhost:4000 AMBIENT_SYSTEM_KEY=sk-dev-system \
+AMBIENT_SUMMARIZER_MODEL="openrouter/$OPEN_ROUTER_MODEL_STRING" pnpm dev:worker
+```
+
+The summarizer's own calls come back through the callback like any other. The worker records them as
+overhead (`call.overhead`), with no session or task, but only under the system key: `sk-dev-system`
+resolves to the LiteLLM user `ambient-work-system`.
 
 ### Real harnesses on a subscription
 
@@ -38,8 +54,10 @@ caller from a separate `x-litellm-api-key` header.
 
 ```sh
 # Claude Code signed in with a Claude plan. Do not set ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or
-# apiKeyHelper: any of them replaces the plan login.
-ANTHROPIC_BASE_URL=http://localhost:4000 \
+# apiKeyHelper: any of them replaces the plan login. ENABLE_TOOL_SEARCH matters: behind a custom
+# base URL Claude Code otherwise sends every tool definition in full, about 14,500 more prompt
+# tokens on each call.
+ENABLE_TOOL_SEARCH=true ANTHROPIC_BASE_URL=http://localhost:4000 \
 ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer sk-dev-dana" claude
 
 # Codex signed in with ChatGPT (the same block works in ~/.codex/config.toml).
@@ -72,5 +90,49 @@ times more there.
 MODE=api router/dev-proxy.sh         # needs MUSE_API_KEY in .env; routes muse-* to https://api.meta.ai/v1
 opencode run -m meta/muse-spark-1.3-contributor "Fix the failing test and commit"
 ```
+
+## Run it as a service
+
+`compose.yaml` runs the whole product on one host: the proxy, the worker, the dashboard, and the
+Postgres 15, Redis 7 and S3-compatible storage (MinIO) they need. Put three values in `.env` first:
+
+```sh
+AMBIENT_PAYLOAD_MASTER_KEY=…   # openssl rand -base64 32; losing it loses the stored payloads
+MINIO_ROOT_PASSWORD=…          # at least 8 characters
+LITELLM_MASTER_KEY=sk-…        # of your choosing
+```
+
+```sh
+docker compose -f compose.yaml -f compose.stub.yaml up --build   # a stub provider; nothing is billed
+deploy/smoke.sh                                                  # sends a call through and checks it was tracked
+docker compose up --build                                        # real providers, keys from .env
+docker compose --profile monitoring up                           # adds Prometheus on :9090 with the alert rules
+```
+
+It is not a production deployment yet. Identity is still the development stub (the `sk-dev-…` keys
+on the proxy, "viewing as" on the dashboard, the seeded Acme org), so every published port is bound
+to the machine itself, and the dashboard runs `next dev` because a production build has no way to
+sign in.
+
+### Metrics
+
+| Where | Turn it on | What it reports |
+| --- | --- | --- |
+| Callback, inside the proxy | `AMBIENT_CALLBACK_METRICS_PORT=9464` | Records enqueued, written, buffered, dropped and failed; secrets masked; bodies withheld; whether the LiteLLM release is a supported one |
+| Worker | `AMBIENT_WORKER_METRICS_PORT=9465` | Calls by outcome; how many records are waiting and how old the oldest is; dead letters; summarizer requests, latency, tokens and cost; routed and overhead cost; the kill switch |
+
+Both serve `/metrics` in the Prometheus text format. `deploy/prometheus/alerts.yml` holds the alerts.
+
+### Kill switch
+
+```sh
+pnpm kill-switch on      # or: docker compose exec worker pnpm kill-switch on
+pnpm kill-switch         # shows where it stands
+pnpm kill-switch off
+```
+
+While it is on, model traffic is untouched and every call is still recorded with its tokens and
+cost, but nothing else happens: no sessions, tasks, status changes, summaries or stored bodies. Work
+done meanwhile never becomes tasks, and the dashboard says that tracking is paused.
 
 See [`AGENTS.md`](AGENTS.md) for the layout, commands and invariants.

@@ -1,0 +1,85 @@
+# The layers the spec runs on every commit (§ Testing strategy): unit and contract tests, replay
+# tests and the type check. No job calls a model provider.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Worker, database and web
+    runs-on: ubuntu-latest
+    services:
+      # The spec's minimum supported version. The worker's replay tests run against it.
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ambient_work_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/ambient_work_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm --filter web lint
+      - name: Start an S3-compatible server for the bucket test
+        run: |
+          pipx run --spec 'moto[server]' moto_server -H 127.0.0.1 -p 4566 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:4566/ && break; sleep 1; done
+      - run: pnpm test
+        env:
+          TEST_S3_ENDPOINT: http://127.0.0.1:4566
+
+  router:
+    name: Router callback
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: router
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --extra proxy --extra s3
+      - run: uv run pytest
+
+  compose:
+    name: Compose stack
+    runs-on: ubuntu-latest
+    env:
+      MINIO_ROOT_PASSWORD: ci-minio-password
+      LITELLM_MASTER_KEY: sk-ci-master-key
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Prometheus config and alert rules
+        run: docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus check config /etc/prometheus/prometheus.yml
+      - name: Make a payload master key
+        run: echo "AMBIENT_PAYLOAD_MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      # The stub provider answers model calls, so nothing here reaches a real provider.
+      - name: Build and start the stack
+        run: docker compose -f compose.yaml -f compose.stub.yaml up --build --detach
+      - name: Send a call through it and check it was tracked
+        run: deploy/smoke.sh
+      - name: Logs, if anything failed
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.stub.yaml logs --no-color --tail 200

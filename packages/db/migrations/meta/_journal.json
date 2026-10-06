@@ -8,6 +8,41 @@
       "when": 1791257401573,
       "tag": "0000_faithful_cargill",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1791290624252,
+      "tag": "0001_bouncy_madripoor",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791292831359,
+      "tag": "0002_neat_scorpion",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1791294490438,
+      "tag": "0003_eminent_photon",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1791295712548,
+      "tag": "0004_bright_red_skull",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1791296393383,
+      "tag": "0005_jazzy_talisman",
+      "breakpoints": true
     }
   ]
 }

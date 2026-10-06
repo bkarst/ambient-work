@@ -7,11 +7,14 @@ puts references on an in-memory queue; a background task encodes, stores and shi
 from __future__ import annotations
 
 import asyncio
-import os
-from pathlib import Path
+import logging
+from datetime import datetime
 from typing import Any
 
+from . import metrics
 from .record import build_record, is_model_call
+from .redact import redact, redact_text
+from .settings import Settings
 from .sink import Sink, Stats
 
 try:
@@ -34,15 +37,37 @@ class AmbientWorkLogger(CustomLogger):
     def from_env(cls) -> "AmbientWorkLogger":
         import redis.asyncio as redis
 
-        payload_dir = os.environ.get("AMBIENT_PAYLOAD_DIR")
-        state_dir = Path(os.environ.get("AMBIENT_STATE_DIR", "/tmp/ambient-work"))
+        settings = Settings.from_env()
         sink = Sink(
-            redis=redis.from_url(os.environ.get("AMBIENT_REDIS_URL", "redis://localhost:6379"), socket_timeout=2, socket_connect_timeout=2),
-            stream=os.environ.get("AMBIENT_STREAM", "ambient:calls"),
-            payload_dir=Path(payload_dir) if payload_dir else None,
-            buffer_path=state_dir / "buffer.jsonl",
+            redis=redis.from_url(settings.redis_url, socket_timeout=2, socket_connect_timeout=2),
+            stream=settings.stream,
+            stager=settings.stager(),
+            buffer_path=settings.state_dir / "buffer.jsonl",
         )
-        return cls(sink)
+        logger = cls(sink)
+        logger._start_metrics(settings.metrics_port)
+        return logger
+
+    def _start_metrics(self, port: int) -> None:
+        """Checks the LiteLLM release and serves /metrics. Neither may stop the proxy from starting."""
+        try:
+            version = metrics.litellm_version()
+            if not metrics.litellm_supported(version):
+                low, high = (".".join(map(str, v)) for v in metrics.SUPPORTED_LITELLM)
+                logging.getLogger("ambient_work").warning(
+                    "LiteLLM %s is outside the range the Ambient Work callback is tested against (>=%s,<%s); capture may be incomplete", version, low, high
+                )
+            if port:
+                metrics.serve(port, lambda: self.metrics_text(version))
+        except Exception:
+            self.sink.stats.errors += 1
+
+    def metrics_text(self, version: str | None = None) -> str:
+        try:
+            buffer_bytes = self.sink.buffer_path.stat().st_size
+        except OSError:
+            buffer_bytes = 0
+        return metrics.render(self.sink.stats.as_dict(), self._queue.qsize() if self._queue else 0, buffer_bytes, version or metrics.litellm_version())
 
     @property
     def stats(self) -> Stats:
@@ -69,6 +94,29 @@ class AmbientWorkLogger(CustomLogger):
     async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
         self._enqueue(kwargs, response_obj, start_time, end_time, "failure")
 
+    async def async_post_call_failure_hook(self, request_data, original_exception, user_api_key_dict, traceback_str=None):
+        """Records a pass-through request the upstream rejected, such as a 429 at a plan's usage limit.
+
+        LiteLLM reports those here only. Failures on its own routes also arrive at
+        async_log_failure_event, so they are left to it.
+        """
+        try:
+            if request_data.get("call_type") == "pass_through_endpoint":
+                kwargs = {
+                    "litellm_call_id": request_data.get("litellm_call_id"),
+                    "call_type": "pass_through_endpoint",
+                    "model": request_data.get("model"),
+                    "custom_llm_provider": request_data.get("custom_llm_provider"),
+                    "litellm_params": request_data.get("litellm_params"),
+                    "exception": original_exception,
+                }
+                now = datetime.now()
+                started = getattr(request_data.get("litellm_logging_obj"), "start_time", None) or now
+                self._enqueue(kwargs, None, started, now, "failure")
+        except Exception:
+            self.sink.stats.errors += 1
+        return None
+
     # -- background -----------------------------------------------------------------------------
 
     def _encode(self, item: tuple) -> str | None:
@@ -79,7 +127,25 @@ class AmbientWorkLogger(CustomLogger):
         record, payload = build_record(kwargs, response_obj, start_time, end_time, status)
         if not record["call_id"]:
             return None
-        return self.sink.encode(record, payload)
+        return self.sink.encode(record, self._redact(record, payload))
+
+    def _redact(self, record: dict, payload: dict) -> dict | None:
+        """Masks secrets before anything is stored or queued.
+
+        Tracking fails open but privacy fails closed: bodies that could not be checked are withheld,
+        and the call is still counted from its record.
+        """
+        try:
+            masked, found = redact(payload)
+            if record.get("error"):
+                record["error"], in_error = redact_text(record["error"])
+                found += in_error
+            self.sink.stats.redacted += found
+            return masked
+        except Exception:
+            record["error"] = None
+            self.sink.stats.withheld += 1
+            return None
 
     async def _drain(self) -> None:
         assert self._queue is not None

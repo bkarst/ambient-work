@@ -25,44 +25,114 @@ Ambient Work is built on a LiteLLM-based router that sits between coding agents 
 
 ## Implementation status
 
-As of Oct 5, 2026 a first vertical slice runs end to end on one machine: a LiteLLM callback captures calls, a worker turns them into tasks with evidence-based status, and a Next.js dashboard shows them live. A real Claude Code session and a real Codex session, each on a subscription sign-in, have gone through it, and on Oct 6 so did three real OpenCode sessions on an API-key model. Nothing is deployed, and no rollout gate has been assessed.
+As of Oct 6, 2026 a first vertical slice runs end to end on one machine: a LiteLLM callback captures calls, a worker turns them into tasks with evidence-based status, and a Next.js dashboard shows them live. A real Claude Code session and a real Codex session, each on a subscription sign-in, have gone through it, and on Oct 6 so did three real OpenCode sessions on an API-key model. Nothing is deployed, and no rollout gate has been assessed.
+
+This record was checked against the repository on Oct 6, 2026, and updated the same day after the stage 1 work below: all 213 tests pass (157 in the worker, 56 in the callback) and the type check and lint are clean. One worker test needs an S3-compatible server and is skipped without one. No container has been built yet: there is no Docker on the development machine, so the images and the Compose stack get their first run in CI. What is left, in the order to build it, is under Remaining work, in order.
 
 | Area | Status | Built | Not built yet |
 | --- | --- | --- | --- |
-| Capture callback | Built | Fail-open `CustomLogger` that only enqueues on the request path; Redis Stream; disk buffer when Redis is down; drop counts; credentials never leave the proxy; gzip payload files on local disk | Encrypted object storage with per-org keys; Prometheus metrics; a load test at 100 calls a second |
-| Harness adapters | Built | Claude Code (verified against 2.1.290), Codex (verified against 0.157), OpenCode (verified against 1.18.34 on all three wire formats), fingerprint fallback for other harnesses | Adapters for Muse Code, Grok Build and GitHub Copilot, the other three named harnesses (no session of any has been captured); hooks, OpenTelemetry ingest, MCP pinning, weekly compatibility CI |
-| Sessions, turns and signals | Built | Per-agent high-water mark; subagent roll-up; auxiliary classification; signals for test runs, edits, commits, pushes, PRs and configured deploy commands | Storing only the messages new since the previous call; subagents and auxiliary calls have been seen on real traffic only from OpenCode, and compaction from no harness |
+| Capture callback | Built | Fail-open `CustomLogger` that only enqueues on the request path; Redis Stream; disk buffer when Redis is down; drop counts; credentials never leave the proxy; each call's bodies staged in a directory or an S3-compatible bucket for the worker to pick up; secrets masked and LiteLLM's own additions removed before anything is stored; requests the upstream rejected on a pass-through route recorded as failed calls | Encrypted object storage with per-org keys; Prometheus metrics; a load test at 100 calls a second |
+| Queue and worker | Built | Redis Streams consumer group with at-least-once delivery; calls of a session processed in order and serialized by a per-session lock; one transaction per call, idempotent on LiteLLM's call ID; failed records retried, then parked on a dead-letter stream after 5 deliveries | A way to replay the dead-letter stream. Metrics now cover the queue: records waiting, the age of the oldest, and dead letters |
+| Data model | Built | A table for every entity under Data model, with a development seed (one org, two teams, three users, two planned tasks); four later migrations add `call.overhead`, the session's provider account ID and payload state, the turn's harness ID, and the org's wrapped payload key | pgvector and embedding columns; the billing, key and SSO tables exist but nothing writes to them |
+| Harness adapters | Built | Claude Code (verified against 2.1.290 and 2.1.291), Codex (verified against 0.157; the installed release is now 0.160.1 and has not been captured), OpenCode (verified against 1.18.34 on all three wire formats), fingerprint fallback for other harnesses | Adapters for Muse Code, Grok Build and GitHub Copilot, the other three named harnesses (no session of any has been captured); hooks, OpenTelemetry ingest, MCP pinning, weekly compatibility CI |
+| Sessions, turns and signals | Built | Per-agent high-water mark; subagent roll-up; auxiliary classification; signals for test runs, edits, commits, pushes, PRs and configured deploy commands | Storing only the messages new since the previous call. Seen on real traffic so far: subagents from OpenCode and Claude Code, auxiliary calls from OpenCode, and a manual `/compact` from Claude Code. Not yet seen: automatic compaction from any harness, Claude Code's own auxiliary calls (a headless session makes none), and subagents or compaction from Codex |
 | Task segmentation | Partly | Explicit key (header, branch name, prompt); same branch; 30-minute gap; resume by branch within 7 days; Questions; follow-up task after Deployed | Embedding similarity; summarizer `is_new_task`; link suggestions; org-configurable thresholds |
-| Summarization | Partly | Capped digest; schema validation; one retry; edits win and become suggestions; 5-minute debounce; overhead recorded per summary | Has only run against a mocked model; batch path; overhead cap; keyword matching to planned tasks |
+| Summarization | Partly | Capped digest; schema validation; one retry; edits win and become suggestions; 5-minute debounce; overhead recorded per summary; run end to end against a real model; its own calls recorded as overhead and kept out of sessions and tasks; no reasoning requested; a task is claimed before it is summarized, so overlapping sweeps do not pay twice | `proposed_status`, `evidence` and `is_new_task` outputs; batch path; overhead cap; keyword matching to planned tasks; cost per summary is unconfirmed on a priced model (the test model is free); a Question still gets a "Fix …" title and an invented outcome |
 | Status model | Built for transcript evidence | Status derived purely from signals; partial and untested badges; manual lock and Resume auto; both loops back; Deployed terminal | GitHub evidence (CI, PR merge, deployments); resuming on an external signal; summarizer proposals |
 | Dashboard | Partly | Board (drag, filters, Plan task, live updates), task panel, Home, Planning; light and dark themes | Insights, Setup, Settings, command palette, notifications, list view and CSV, merge, split, archive, swimlanes, Draft with AI |
 | Planning and linking | Partly | Planned tasks with team keys, acceptance criteria and a ready check; linking by key; copyable start commands | MCP server; "Is this PAY-142?" suggestions; rank by drag; CSV import |
-| Access control | Partly | Org, team and role model; every read and write scoped to the viewer's teams; private tasks; prompt visibility levels with prompt views audited; manual status changes audited | SSO, SCIM, the token helper; Postgres row-level security policies (`org_id` is on every table but not yet enforced by the database); key management |
+| Access control | Partly | Org, team and role model; every read and write scoped to the viewer's teams; private tasks; prompt visibility levels with prompt views audited; manual status changes audited | SSO, SCIM, the token helper; per-user keys and account binding for plan users; Postgres row-level security policies (`org_id` is on every table but not yet enforced by the database); key management |
 | REST API | Partly | Tasks: list, plan, read, edit, move, resume auto; server-sent events stream | Sessions, teams, memberships and usage endpoints; personal access tokens and scopes |
 | Billing | Not started | Estimated cost per call, exact rollups per task and per contributor | Billing containers, reconciliation, allocation, exports, budgets |
 | Integrations | Not started | | GitHub app, hook and OTLP endpoints, outbound webhooks, Slack |
-| Privacy and retention | Partly | Credential headers dropped at capture; a no-storage path that carries bodies inline on the queue | Redaction, retention jobs, encryption at rest, deletion and export |
-| Testing | Partly | Unit and contract tests; replay tests whose simulator mirrors captured Claude Code, Codex and OpenCode sessions (122 tests in total) | Labeled evaluation set, load, failure injection, security, billing and dashboard end-to-end layers |
-| Packaging | Not started | Runs locally from the repository | Helm chart, Docker Compose file, pinned LiteLLM version range |
+| Privacy and retention | Partly | Credential headers dropped at capture; a no-storage path that carries bodies inline on the queue; redaction of secrets in the callback before storage and in the worker before summarization and on summarizer output, both driven by one rules file and one set of test vectors; bodies that cannot be checked are withheld; the key hash, requester IP and email that LiteLLM attaches to each request are no longer stored; durable payloads hold only what each call added, sealed with AES-256-GCM under a key per org; an hourly retention sweep for payloads, prompt text and call metadata | A cloud KMS in place of the master key, and customer-managed keys; encryption of the staged copy (it relies on the bucket's or disk's own); deletion and export; optional PII masking; redaction throughput under load (measured once: 43 MB a second on a real 154 KB request) |
+| Testing | Partly | Unit and contract tests; replay tests whose simulator mirrors captured Claude Code, Codex and OpenCode sessions (213 tests in total), including planted-secret tests on both sides of the pipeline; a CI workflow that runs them, the type check and the lint | Labeled evaluation set, load, failure injection, security, billing and dashboard end-to-end layers |
+| Development tooling | Built | A replay command with seven scripted scenarios, written straight onto the stream or sent through the real proxy; a stub model provider, so nothing is billed; a dev proxy with stub, API-key and subscription modes, routing any OpenRouter model as `openrouter/<name>`; fixed dev keys for the seeded users and for the product's own system key | The CI workflow has not run on GitHub yet; its steps pass locally against an empty database, and its first real run is the next push |
+| Packaging and operations | Partly | A Compose file for the whole stack (proxy, worker, dashboard, Postgres 15, Redis 7, MinIO) with a stub-provider variant and a smoke test; images for the proxy, worker and dashboard; LiteLLM pinned to 1.104.x, checked at start and reported as a metric; Prometheus metrics from the callback and the worker with alert rules; the kill switch | None of the container work has run: it is written and checked for syntax only, and CI builds and smoke-tests it on the next push. Helm chart; a production dashboard image that can be signed in to (it runs `next dev` until sign-in exists); more than one worker or proxy replica |
 
 **Verified so far**
 
 - **Capture spike.** Through a real LiteLLM proxy and a stub provider, the callback received full request bodies, headers, identity, tokens and cost on `/v1/messages` and `/v1/responses`, streaming and non-streaming.
 - **Claude Code on a Claude plan.** One real session became one task that moved to Tested on its test run. Tracked cost was $0.1784 against $0.178367 reported by Claude Code.
+- **Claude Code 2.1.291 on a Claude plan (Oct 6).** Four more real sessions on Haiku, one with a manual `/compact` and a subagent. Each became one task that reached Tested. Tracked input, output, cache-read and cache-write tokens equal Claude Code's own report, and tracked cost equals it to seven decimal places on all four ($0.1125584, $0.0754288, $0.1449273, $0.0902663).
+- **Prompt caching through the router (Oct 6).** Within a routed session, every call after the first read 33,800 to 39,500 tokens from cache. Across sessions, the first call of a second routed session read 12,646 tokens that the previous one had written. With tool search on, a routed session ran at 23,700 prompt tokens a call against 23,900 for the same task without the router.
+- **Payload storage (Oct 6).** On the four real Claude Code sessions captured that day (42 calls), the stored form came to 312 KB gzipped against 1,624 KB for the full bodies, 19%; the longest uninterrupted session came to 10%. End to end against a local S3-compatible server: the proxy staged 12 bodies in the bucket, the worker stored 12 encrypted payloads and removed all 12 staged copies, the last call held 2 new items on a base of 15, and it rebuilt to the full 17-message request. Not yet run against AWS S3 or MinIO.
+- **Metrics and the kill switch (Oct 6).** On a running proxy and worker with the stub provider: the callback reported 12 records enqueued and 12 written; with no worker running the queue showed 12 waiting and the oldest 4.8 seconds old, and 0 once the worker caught up. With the kill switch on, 3 further calls were recorded as cost only: no new session or task, no stored body, and the change in the audit log.
+- **Router key on the Codex pass-through (Oct 6).** Against a local stand-in for the upstream, the request arrived with the caller's login token intact and a placeholder in place of the router key. Not yet repeated on a real Codex session: the ChatGPT plan had reached its usage limit.
 - **Codex on a ChatGPT sign-in.** One real session became one task that moved to Tested. Tracked input plus output tokens were 17,788, exactly what Codex reported.
 - **OpenCode on an API-key model.** Three real OpenCode 1.18.34 sessions on `muse-spark-1.3-contributor`, one per wire format (`/v1/responses`, `/v1/messages`, `/v1/chat/completions`), each became one task with two turns, with the subagent's child session and the title call rolled in. Tracked input, output and cache-read tokens for the main session equal what OpenCode recorded on all three (for example 17,371, 5,330 and 299,514 on `/v1/responses`).
+- **Summarizer on a real model (Oct 6).** With the free OpenRouter model behind the dev proxy, four scripted sessions produced four summaries from four model calls. Each call came back through the callback and was recorded as overhead with no session, turn or task, and the tokens on the summaries (1,431) equal the tokens on the overhead calls. A planned card with a locked title received a suggestion instead of an overwrite. The first runs failed in three ways the mocked tests could not show; see Findings from the summarizer's first real run under Task detection and summarization.
 - **Permissions.** Checked over the REST API as three users: a member of another team gets 404, a member cannot move someone else's card, and live events reach only the right team.
 - **Board freshness.** A task write appears on an open board in about 100 ms in Chrome on a production build, against a 5-second target.
 
 **Where the implementation departs from this spec**
 
 - The `user` entity is stored as `app_user`, because `user` is reserved in Postgres. The repository-to-team map is its own table, `team_repo`.
-- `turn` keeps the prompt text alongside the prompt pointer. It is raw-payload class data and must follow payload retention once retention jobs exist.
+- `turn` keeps the prompt text and the last reply alongside the prompt pointer. They are raw-payload class data, and the retention sweep clears them with the payloads.
 - Environment variables are prefixed `AMBIENT_`. LiteLLM loads the same `.env` file and treats a bare `DATABASE_URL` as its own database.
-- Payloads are stored whole per call, on local disk and unencrypted. The "only messages new since the previous call" rule is not applied yet.
+- Per-org payload keys are wrapped by one master key from the environment (`AMBIENT_PAYLOAD_MASTER_KEY`), not by a cloud KMS. With a directory and no master key, which is how local development runs, payloads are stored unencrypted; a bucket refuses to start without the key.
 - Local development ran on Postgres 14. Nothing used so far needs 15.
-- Real-traffic tests that need an API-key model use a free OpenRouter model first, named by `OPEN_ROUTER_MODEL_STRING` (currently `nvidia/nemotron-3.5-lightning:free`) with `OPEN_ROUTER_API_KEY`. Meta's `muse-spark-1.3-contributor` (`MUSE_API_KEY`) is the backup (decided Oct 6, 2026). The dev proxy config routes only `muse-*` so far; an OpenRouter route is not wired, and the OpenCode sessions above ran on the Muse model before this decision.
+- Real-traffic tests that need an API-key model use a free OpenRouter model first, named by `OPEN_ROUTER_MODEL_STRING` (currently `nvidia/nemotron-3.5-lightning:free`) with `OPEN_ROUTER_API_KEY`. Meta's `muse-spark-1.3-contributor` (`MUSE_API_KEY`) is the backup (decided Oct 6, 2026). The dev proxy routes both (`openrouter/*` and `muse-*`); the OpenCode sessions above ran on the Muse model before this decision, and the summarizer run used the OpenRouter one.
 - Jev, the decision model named under Testing strategy, is not in use for now (decided Oct 6, 2026). Nothing built depends on it, and its mentions there are deferred.
+
+## Remaining work, in order
+
+Everything under "Not built yet" above, as 33 steps in the order to start them. Inside a stage a step can overlap the one before it unless its reason names a dependency; a stage does not start until the one before it is finished. Stages 1 and 2 come before the internal alpha, stage 3 is the internal alpha, stage 4 comes before the partner beta, and stage 5 runs from the partner beta to GA (see Milestones and phased rollout).
+
+Four rules set the order:
+
+- **Verify before extending.** What exists is finished and checked on real traffic before anything is added to it.
+- **Safety before other people's data.** No one else's prompts are stored until redaction, retention and real sign-in exist.
+- **Measure before tuning.** The labeled set and its runner come before any work on judgment calls (segmentation, summaries, link suggestions), because the spec gates those changes on it.
+- **Sources before the features that read them.** GitHub evidence comes before anything that depends on Deployed or on external signals; teams, keys and provider credentials come before billing.
+
+**Stage 1. Close out the slice** (one machine, no new users)
+
+1. **Confirm the account IDs plan traffic carries.** *Claude Code half done Oct 6, 2026; the Codex half is waiting on the ChatGPT plan's usage limit.* Plan users are identified by a per-user router key plus a bound provider account ID (decided Oct 6, 2026; see Plan sign-ins under Sign-in and onboarding). Capture the Codex `chatgpt-account-id` header on the pass-through route, check that Claude Code's `account_uuid` stays the same across sessions and machines, and carry both in the call record, changing the callback and the worker together. *Why first:* step 10 builds on these IDs, and one of them has not been seen in a stored capture.
+2. **Add the OpenRouter route to the dev proxy.** *Done Oct 6, 2026.* Route the model named by `OPEN_ROUTER_MODEL_STRING`, as decided on Oct 6. *Why here:* steps 3 and 6 need a real model that costs nothing.
+3. **Run the summarizer against a real model.** *Done Oct 6, 2026;* three defects found and fixed (see Findings from the summarizer's first real run). Call it through the proxy under a system key, and make the callback and worker recognize its overhead tag so its own calls are recorded as overhead and never become sessions or unattributed calls. *Why here:* it is the only built component that has never met a real model.
+4. **Strip the caller's key from the Codex pass-through.** *Done Oct 6, 2026 against a local stand-in for the upstream; one real Codex session is still owed to confirm the route works with the change.* Remove `x-litellm-api-key` before the request goes upstream. *Why here:* it is a known leak of a router credential to a provider, cheap to close, and required now that plan traffic is in v1.
+5. **Settle Claude Code prompt caching through the router.** *Done Oct 6, 2026: caching survives; `ENABLE_TOOL_SEARCH=true` is needed to keep prompt size the same.* Compare one session through the router against one without it. *Why here:* if caching is lost, every Claude Code user on a plan uses up their allowance faster, which would change the design before more is built on it.
+6. **Capture what real traffic has not shown.** *Partly done Oct 6, 2026: a manual `/compact` and a subagent from Claude Code 2.1.291 are captured and the adapter and simulator corrected. Still owed: automatic compaction (lowering `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to 15 did not trigger it, so it needs a long session), Claude Code's auxiliary calls (an interactive session), and everything from Codex 0.160, including a two-prompt session to confirm that each prompt gets its own `turn_id`. The `turn_id` is now used, from the 0.157 captures, and the rejected pass-through request is traced and fixed.* Compaction from any harness, and subagents and auxiliary calls from Claude Code and Codex; correct the adapters and the simulator together. Use Codex's `turn_id` for turn boundaries. *Why here:* these paths are built from documentation only, and both harnesses have already differed from theirs.
+7. **Run the tests on every commit.** *Workflow written Oct 6, 2026;* it has not run on GitHub yet, and its first run is the next push. Continuous integration for the unit, contract and replay tests and the type check. *Why here:* every later step changes code these tests protect.
+
+**Stage 2. Make it safe for other people's work** (the gate into the internal alpha)
+
+8. **Redaction.** *Done Oct 6, 2026, ahead of the rest of stage 2, while stage 1 waits on plan limits.* Mask secrets by pattern and entropy before storage and before summarization, and scan summarizer output. *Why here:* it must exist before anyone else's prompts are stored, and the labeled set in step 18 is redacted by the same pipeline.
+9. **Payload storage and retention.** *Done Oct 6, 2026, ahead of the rest of stage 2. Left for step 28: a cloud KMS and customer-managed keys.* Store only the messages new since the previous call; move payloads to S3-compatible storage encrypted with a key per org; add retention jobs for payloads, for `turn` prompt text and for call metadata. *Why here:* the stored format has to be settled before real payloads pile up in the old one.
+10. **Router identity.** Replace the fixed dev keys with LiteLLM virtual keys; build the auth service with token exchange; keep users and teams in sync with LiteLLM; issue each developer on a plan a long-lived key, with rotation and revocation, bind the provider account ID to the key's user on first use and flag mismatches; make the `/codex` pass-through a supported route beside `/v1/responses`; add service keys for CI with last use and revocation. *Depends on step 1.*
+11. **Dashboard sign-in and tenancy in the database.** OIDC SSO, with email magic links for small teams, in place of the development stub; Postgres row-level security on `org_id`. *Why here:* the stub lets anyone pick any user.
+12. **Token helper and install command.** Browser sign-in, a refresh token in the OS keychain, and one command that writes the Claude Code and Codex configuration, `ENABLE_TOOL_SEARCH=true` included. For a developer on a plan the command writes the plan variant instead (the static identity header and, for Codex, the `/codex` provider block, with no `apiKeyHelper`). *Depends on step 10.* The spec ships these in the internal alpha.
+13. **Admin basics.** Settings pages for teams, members, roles, the repository-to-team map and team policies (the Completed definition, partial tests, test and deploy command patterns, prompt visibility); the Unattributed queue with re-attribution; an audit log view. *Why here:* all of this can only be changed in the database today.
+14. **Setup page.** Each person's connection status per harness, the install command, and for admins who has not connected. *Depends on steps 12 and 13.*
+15. **Run it as a service.** *Done Oct 6, 2026, ahead of the rest of stage 2: metrics, the LiteLLM pin and the kill switch are built and checked on a running proxy and worker. The Compose file and images are written but have never been built; their first run is CI's.* A Docker Compose file, a pinned LiteLLM version range, Prometheus metrics (queue lag, callback errors, dropped and dead-lettered records, summarizer latency and spend) and the kill switch. *Why here:* an alpha that cannot be watched or switched off cannot be judged or trusted.
+
+**Stage 3. Internal alpha: measure, then tune**
+
+16. **Corrections on the board.** Merge, split by turns, unlink a session, archive and restore, each with its REST endpoint. *Why first:* these are the corrections the success metrics count.
+17. **Success-metric instrumentation.** Coverage, status reversals, title edits, merges and splits, plan linkage and overhead, per org. *Depends on step 16.*
+18. **Labeled evaluation set and runner.** Collect and label alpha sessions, toward 300 across Claude Code and Codex; build the runner that scores them against the pass bars; add shadow mode. *Why here:* steps 20 and 21 change judgment calls, and each such change is gated on this set.
+19. **GitHub app and GitHub identity.** Push, pull request, workflow run and deployment status webhooks, matched to tasks by commit, PR or branch; linked GitHub accounts and verified commit emails; the precedence rule (manual, then external, then transcript, then summarizer); resuming on an external signal; unknown authors to the Unattributed queue. Settle the Completed default (PR opened or merged) here. *Why here:* it completes scenario 1, which cannot reach Deployed from a merge and deploy without it.
+20. **Segmentation and summarizer judgment.** Embeddings in pgvector; the summarizer's full output (`is_new_task`, `proposed_status`, `evidence`); ambiguous turns sent to the summarizer; attaching new sessions to open tasks, with a suggestion below high confidence; org-configurable thresholds; the overhead cap and its fallback; the batch path; the default summarizer model; summaries of Questions, which the first real run got wrong; a check of the cost recorded per summary on a priced model. *Depends on steps 3 and 18.*
+21. **Planning and linking.** The MCP server and its five tools behind LiteLLM's MCP gateway; "Is this PAY-142?" suggestions; suggested ticks on acceptance criteria; Draft with AI; rank by drag, bulk edit and CSV import. *Depends on step 20* for keywords and embeddings.
+22. **Rest of the dashboard.** List view and CSV export; sorting by cost and priority; the remaining filters (label, date range, status source, org scope); swimlanes and the compact density; Home's live strip, weekly cost comparison and org health band; the command palette; the notifications inbox; Insights on estimated cost; keyboard equivalents for drag; virtualized columns.
+23. **Rest of the REST API.** Sessions, teams, memberships, keys and usage endpoints; personal access tokens and org service tokens with scopes; outbound webhooks and Slack notifications. *Why last in the stage:* each step above adds the endpoints for its own feature; this fills in what no dashboard feature forced.
+
+**Stage 4. Before the partner beta**
+
+24. **Billing.** A billing container per team per provider, with provisioning; contracted-rate pricing with every rate set, cache rates included; the daily pull; allocation; the Estimated, Reconciled and Final labels; other line items; the variance report and alert; FOCUS exports; budgets and forecasts; the subscription policy and its "covered by subscription" label; the billing test layer. *Depends on steps 10 and 13,* and needs API-key traffic to reconcile, since plan traffic has no per-token bill.
+25. **More harnesses.** Grok Build and GitHub Copilot (CLI and VS Code), and Muse Code once its open question is answered. For each: capture a real session, then write the adapter and simulator together. Add the weekly compatibility run for every supported harness, on plan sign-ins as well as API keys for Claude Code and Codex.
+26. **Hooks and telemetry.** Hook endpoints with the append-only org token, the Codex forwarder script, the OTLP endpoint, and the plugin that carries the hooks and the MCP server. *Depends on step 21.*
+27. **Managed identity and onboarding.** SCIM, including what deprovisioning does to keys and open tasks; identity-provider groups mapped to teams; silent device sign-in; managed-settings and Codex config bundles; the machine certificate path; native JWT mode; the CI actor header; shared-key detection. *Depends on steps 10 to 12 and 26.*
+28. **Privacy completion.** Deletion and export; summarizer residency; customer-managed keys; optional PII masking; a plain statement on the Setup page of what is captured; no-storage mode as an org setting, checked end to end.
+29. **Hardening.** The load test at 100 calls a second; failure injection; security and tenancy tests; dashboard end-to-end tests with light and dark screenshots, accessibility checks and the 500-card load; the outside penetration test; a LiteLLM patch policy.
+30. **Customer packaging.** The Helm chart with at least two LiteLLM replicas, Postgres 15+, Redis 7+ and S3-compatible storage; feature flags; shadow mode for new orgs. *Why last:* it packages everything above for a partner's cloud.
+
+**Stage 5. Partner beta to GA**
+
+31. **Run the beta against the success metrics.** Measure each org over 4 weeks, tune thresholds on the labeled set, and grow the set from user corrections.
+32. **Remaining v1 items.** Cross-team saved boards, Slack and email digests, and read-only phone views.
+33. **After GA.** Two-way Jira and Linear sync, GitLab support, and the decision on a hosted offering.
 
 ## Users and key scenarios
 
@@ -103,7 +173,7 @@ The compatible harnesses are Claude Code, Codex, OpenCode, Muse Code, Grok Build
 
 | Harness | API format and route | Configuration | Session identifier | Optional enrichment |
 | --- | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/llm-gateway-protocol) | Anthropic Messages, `/v1/messages` | `ANTHROPIC_BASE_URL` = router URL and `apiKeyHelper` = the token helper, pushed through managed settings | `x-claude-code-session-id`; `x-claude-code-agent-id` and `x-claude-code-parent-agent-id` on subagent calls | HTTP hooks; [OpenTelemetry export](https://code.claude.com/docs/en/monitoring-usage) with a per-prompt `prompt.id` |
+| [Claude Code](https://code.claude.com/docs/en/llm-gateway-protocol) | Anthropic Messages, `/v1/messages` | `ANTHROPIC_BASE_URL` = router URL, `apiKeyHelper` = the token helper and `ENABLE_TOOL_SEARCH=true`, pushed through managed settings | `x-claude-code-session-id`; `x-claude-code-agent-id` on subagent calls (a subagent of the main conversation sends no `x-claude-code-parent-agent-id`) | HTTP hooks; [OpenTelemetry export](https://code.claude.com/docs/en/monitoring-usage) with a per-prompt `prompt.id` |
 | [Codex CLI and desktop app](https://docs.litellm.ai/docs/proxy/client_setup/codex_cli) | OpenAI Responses, `/v1/responses` | Provider block in user-level `~/.codex/config.toml`: `base_url` = router URL + `/v1`, `wire_api = "responses"`, and an auth command that calls the token helper | `session_id` (or `thread_id`) inside the JSON `x-codex-turn-metadata` header; 0.157 repeats both in `session-id` and `thread-id` headers and in the body's `client_metadata` | [Lifecycle hooks](https://developers.openai.com/codex/config-reference), `notify` on turn completion, `[otel]` export |
 | [OpenCode](https://github.com/anomalyco/opencode) | Whichever its provider block speaks: `/v1/responses` (its OpenAI-style providers), `/v1/messages` (`@ai-sdk/anthropic`) or `/v1/chat/completions` (`@ai-sdk/openai-compatible`) | A provider entry in `opencode.json` with `options.baseURL` = router URL + `/v1` and `options.apiKey` = the caller's key | `x-opencode-session-id`; a subagent is a child session that also sends `x-opencode-parent-session-id` | None used yet (it has plugins and an MCP client) |
 | [Muse Code](https://dev.meta.ai/docs/coding-agents) (`muse`, Meta's terminal agent) | Not documented; Meta's API serves all three formats | Not documented: it "needs no provider config", and no base URL setting is described | Not captured | Not captured |
@@ -127,19 +197,20 @@ The compatible harnesses are Claude Code, Codex, OpenCode, Muse Code, Grok Build
 
 **Subscription sign-ins (tested Oct 2026)**
 
-Both harnesses can run through the router while billed to the developer's own plan instead of an API key. The router forwards the harness's provider login upstream and identifies the caller from a separate `x-litellm-api-key` header.
+Subscription sign-ins are in scope for v1 (decided Oct 6, 2026). Both harnesses can run through the router while billed to the developer's own plan instead of an API key. The router forwards the harness's provider login upstream and identifies the caller from a separate `x-litellm-api-key` header.
 
 | Harness | Harness configuration | Router side |
 | --- | --- | --- |
-| Claude Code on a Claude plan | `ANTHROPIC_BASE_URL` = router URL and `ANTHROPIC_CUSTOM_HEADERS` = `x-litellm-api-key: Bearer <key>`. No `apiKeyHelper`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`: any of them replaces the plan login | `forward_client_headers_to_llm_api: true` on the normal `/v1/messages` route; LiteLLM forwards the OAuth token and prices the call ([LiteLLM tutorial](https://docs.litellm.ai/docs/tutorials/claude_code_max_subscription)) |
+| Claude Code on a Claude plan | `ANTHROPIC_BASE_URL` = router URL, `ANTHROPIC_CUSTOM_HEADERS` = `x-litellm-api-key: Bearer <key>` and `ENABLE_TOOL_SEARCH=true`. No `apiKeyHelper`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`: any of them replaces the plan login | `forward_client_headers_to_llm_api: true` on the normal `/v1/messages` route; LiteLLM forwards the OAuth token and prices the call ([LiteLLM tutorial](https://docs.litellm.ai/docs/tutorials/claude_code_max_subscription)) |
 | Codex on a ChatGPT sign-in | Provider block with `base_url` = router URL + `/codex`, `wire_api = "responses"`, `requires_openai_auth = true` and `http_headers` carrying `x-litellm-api-key` | A LiteLLM pass-through endpoint from `/codex` to `https://chatgpt.com/backend-api/codex` with header forwarding. The normal `/v1/responses` route drops the caller's `Authorization` header, so it cannot carry this traffic |
 
 Limits of this path:
 
 - The caller's key is a static header value, so the short-lived token helper cannot be used (see Sign-in and onboarding).
-- The Codex pass-through forwards every request header upstream, including `x-litellm-api-key`. The router must strip it before a real deployment.
+- The Codex pass-through forwards every request header upstream. The route's configuration therefore overwrites `x-litellm-api-key` with a placeholder, so the router key never leaves the proxy (done Oct 6, 2026; the header name still goes upstream with the placeholder). Every other header the harness sends is forwarded as it is.
 - LiteLLM neither parses nor prices pass-through traffic. The callback rebuilds the response and token usage from the raw event stream and applies list prices itself. It also skips pass-through requests that are not model calls, such as Codex listing models.
-- Prompt-cache reads through the router are confirmed for Codex. For Claude Code the one test session showed cache writes only, which its changing tool list would explain; this needs a comparison against a session without the router.
+- Prompt-cache reads through the router are confirmed for Codex and, since Oct 6, 2026, for Claude Code, within a session and across sessions.
+- Behind a custom base URL Claude Code turns tool search off unless `ENABLE_TOOL_SEARCH=true` is set, and then sends every tool definition in full on every call (see Findings from real traffic). The setting must ship with the router URL.
 
 **Findings from real traffic**
 
@@ -150,13 +221,20 @@ The adapters were first written from documentation and then corrected against ca
 - **Codex runs commands by writing JavaScript** for a custom `exec` tool, such as `tools.exec_command({cmd: "pytest -q"})`. The adapter extracts the shell commands from the script.
 - **Codex edits files from the shell**, with heredocs and redirects, at least as often as with `apply_patch`. Files written this way count as edit signals; heredoc bodies are not read as commands.
 - **Codex exit codes are not guaranteed.** One appears only when the model's script prints it. See Test detection under Status model.
-- **Codex sends a `turn_id`** in `client_metadata` that is stable across the calls of one turn. It could give exact turn boundaries without hooks; the worker does not use it yet.
+- **Codex sends a `turn_id`** in `client_metadata` and in the turn metadata header that is stable across the calls of one turn. The worker now uses it: a call with the open turn's ID never opens another turn, and a new ID opens one even when the prompt sits beside a tool result, as it does after an interrupt. Both captured sessions had one turn each, so a second prompt getting a new ID is still an assumption until a two-prompt session is captured.
 - **LiteLLM hands callbacks a non-dict headers object** on pass-through routes, and a dict on its own routes.
 - **OpenCode 1.18.34 never reports an exit code.** A shell result is the command's output and nothing else, and on the Messages format `is_error` is set only when the tool itself threw. The adapter treats an unflagged result as unknown, not as success. See No exit code under Status model.
 - **OpenCode names no branch.** Its system prompt ends with an `<env>` block that gives the working directory but not the branch, so the branch is known only once the agent creates or switches one in the session. Branch-name task keys and resume-by-branch do not apply before that.
 - **OpenCode's tools are lowercase with camelCase arguments** (`bash`, `edit` with `filePath`, `apply_patch` with `patchText`), and `opencode run` wraps a prompt that contains a space in double quotes, which the adapter removes.
 - **OpenCode on Chat Completions got almost no cache reads.** With the same model and prompts, 1 of 17 main calls reported cached tokens on `/v1/chat/completions`, against 26 of 27 on `/v1/responses` and 22 of 25 on `/v1/messages`, and the session cost 2.6 to 4.9 times as much. OpenCode sends a cache key or cache markers only on the other two formats.
-- **LiteLLM adds its own fields to the request body it hands the callback** on its native routes (`litellm_metadata`, or `metadata` on Chat Completions, holding the key hash, requester IP and non-credential headers). They are stored with the payload today; nothing reads them.
+- **Plan traffic carries a provider account ID.** Claude Code on a Claude plan sends `metadata.user_id` in the request body as JSON holding `device_id`, `account_uuid` and `session_id`. The `account_uuid` was the same in the 2.1.290 session of Oct 5 and in all four routed 2.1.291 sessions of Oct 6, on one machine; a second machine has not been tried. The worker now stores it on the session. Codex on a ChatGPT sign-in sends an installation ID (`x-codex-installation-id`) in `client_metadata`. The callback's test fixture for the pass-through route also carries a `chatgpt-account-id` header; the callback now lets it through and the worker reads it, but it has still not been seen in a stored capture.
+- **Claude Code sends 14,500 more prompt tokens a call behind the router, by default.** With a custom base URL it sent all 30 tool definitions in full (38,500 prompt tokens on each call); the same task without the router ran at 23,900. With `ENABLE_TOOL_SEARCH=true` the routed request carried 14 tools, one of them deferred, at 23,700 tokens, and LiteLLM forwarded the beta header it needs. The test session had no MCP servers, so loading a deferred tool through the router was not exercised.
+- **Claude Code compacts with a call that looks like a main call.** `/compact` on 2.1.291 resent the conversation up to its newest user message, with the full tool list, and appended the instruction to summarize to that message. The "no tool definitions" rule missed it, and its summary was stored as the turn's last reply. The adapter now recognizes the instruction.
+- **After `/compact` the history is replaced.** The next request starts with a user message, "This session is being continued from a previous conversation…", holding the summary, then the last reply, and the next prompt arrives in a message that also records the command (`<local-command-caveat>`, `<command-name>/compact</command-name>`, `<local-command-stdout>`). The prompt was first stored as "/compact / Use the Agent tool…"; the adapter now drops the command record and never reads the summary as a prompt.
+- **A Claude Code subagent sends its own agent ID and no parent ID** when the main conversation started it. The simulator had sent a parent ID of `main`.
+- **A resumed Claude Code session keeps its session ID,** and its reported cost is cumulative across the resumes.
+- **A request the upstream rejected on the pass-through route left no record.** Codex's first request came back 429 (plan usage limit) and nothing reached the stream. The cause: LiteLLM reports an upstream error on a pass-through route only to its post-call failure hook, never to the failure event the callback listened to. The callback now implements that hook, and a rejected request is recorded as a failed call with its error (fixed Oct 6, 2026; reproduced and checked against a local stand-in that returns 429).
+- **LiteLLM adds its own fields to the request body it hands the callback** on its native routes (`litellm_metadata`, or `metadata` on Chat Completions). The captured bodies held 61 such fields between them, among them the caller's key hash, a printed copy of the auth object, the requester's IP address and the user's email. The callback now removes every `litellm_*` field and keeps only `user_id` in `metadata` before the body is stored (Oct 6, 2026); the pipeline read none of the rest.
 
 ## Capture pipeline and session resolution
 
@@ -164,7 +242,7 @@ A LiteLLM custom callback copies each finished call onto a queue and returns; al
 
 1. **Authenticate.** The harness calls the router with a short-lived identity token or a service key. LiteLLM resolves it to a user, team and org, which also drives spend attribution ([LiteLLM RBAC](https://docs.litellm.ai/docs/proxy/access_control)).
 2. **Forward.** LiteLLM sends the request to the upstream provider and streams the response back unchanged.
-3. **Capture.** A `CustomLogger` implementing `async_log_success_event` and `async_log_failure_event` builds a call record. Model, tokens and cost come from `standard_logging_object`; request headers come from `litellm_params.proxy_server_request.headers` ([pattern used for Codex sessions](https://github.com/BerriAI/litellm/issues/29978)). The record goes onto a Redis Stream; request and response bodies go to encrypted object storage, referenced by call ID.
+3. **Capture.** A `CustomLogger` implementing `async_log_success_event` and `async_log_failure_event` builds a call record. Model, tokens and cost come from `standard_logging_object`; request headers come from `litellm_params.proxy_server_request.headers` ([pattern used for Codex sessions](https://github.com/BerriAI/litellm/issues/29978)). The record goes onto a Redis Stream. The request and response bodies are masked and staged in object storage; the worker stores what the call added, encrypted under the org's key, and removes the staged copy (see Payload storage below).
 4. **Resolve the session.** A worker runs the matching harness adapter to get harness, session ID, agent ID and parent agent ID, then upserts the session.
 5. **Detect turns.** A call whose newest message is user-written text, not a tool result, starts a new turn. The worker stores that text as the turn's prompt.
 6. **Extract signals.** The worker parses tool calls and results added since the session's last processed call: test runs and outcomes, file edits, commits, branches, pushes, PR URLs and deploy commands.
@@ -173,12 +251,21 @@ A LiteLLM custom callback copies each finished call onto a queue and returns; al
 **Requirements**
 
 - The callback fails open. It never raises into the request path; if the queue is down it buffers to local disk, then drops and counts what it drops.
+- Privacy fails closed. If a body cannot be checked for secrets it is not stored or queued; the call is still recorded with its tokens and cost, and counted as withheld.
 - Callback work on the request path stays under 2 ms at p99.
 - Records are idempotent on LiteLLM's call ID, so retries and replays never double count.
 - Parsing is incremental. Harnesses resend the whole conversation each call, so each session keeps a high-water mark (message count plus a hash of the last message) and only new messages are parsed.
 - Subagent calls attach to their parent session through the agent ID headers and roll up into the parent's task by default.
 - Auxiliary calls a harness makes on its own (titles, compaction, prompt suggestions) count toward cost but never start turns. Adapters classify them by request shape, such as no tool definitions and a short output limit.
 - A pre-build spike confirms the callback receives full bodies and headers on `/v1/messages` and `/v1/responses`, streaming and non-streaming, since LiteLLM serves those routes through different handlers. **Done Oct 2026:** confirmed on both routes. Streamed Anthropic responses reach the callback in OpenAI chat format. Pass-through routes deliver bodies and headers but no parsed response or usage (see Harness integrations).
+
+**Payload storage**
+
+- **Staged, then stored.** The callback cannot tell which org or session a call belongs to, so it only stages the full bodies, masked, under `staging/<day>/`. The worker resolves the org and session and records the payload's pointer inside the same transaction that records the call. It writes the payload once that transaction has committed, so a slow bucket never holds a session's lock, and then removes the staged copy. If the worker stops between the commit and the write, the call is redelivered, found to be a duplicate with a pointer and no object, and its bodies are stored whole from the staged copy.
+- **One decision.** Whether a call continues the one before it is decided once, when the conversation is parsed; storage follows that decision. The session keeps a single position per agent that serves both.
+- **Only what the call added.** A durable payload holds the conversation items the call's agent gained since its previous stored call, plus any large request field (system prompt, tool definitions) that changed, and a pointer to the payload it continues. A call whose history was rewritten (a compaction, a rewind), that arrived out of order, or that the harness made on its own is stored whole. Each agent in a session, the main conversation and each subagent, is its own chain.
+- **Rebuilding.** The full request of a call is rebuilt by walking its chain back. Once retention has removed the start of a chain, later payloads still give what each call added; the rebuilt request is then marked incomplete. This is intended: under whole-payload storage a late call would have kept old messages past their retention.
+- **Layout.** `payloads/<org>/<day>/<call id>.json.gz.enc`, in a directory or any S3-compatible bucket.
 
 ## Task detection and summarization
 
@@ -202,9 +289,9 @@ All thresholds above are org-configurable defaults, to be tuned against labeled 
 **Summarization**
 
 - **When.** After a turn ends (a Stop hook, or no calls for 60 seconds), at most once per task every 5 minutes, and immediately when a status signal arrives.
-- **Input.** A capped digest of about 1,500 to 3,000 tokens: the current title and description, new user prompts (each cut to 1,000 tokens), the last assistant message (cut), the names of signals since the last summary, and the repository and branch. Never the full transcript.
-- **Model.** A small model chosen per org, called through the same LiteLLM proxy under a system key so its cost is tracked as overhead, separate from task cost.
-- **Output.** A JSON object validated against the schema below; invalid output is retried once, then the previous summary stays.
+- **Input.** A capped digest of about 1,500 to 3,000 tokens: the current title and description, new user prompts (each cut to 1,000 tokens) with the agent's closing reply to each (cut), the last assistant message (cut), the names of signals since the last summary, and the repository and branch. Never the full transcript.
+- **Model.** A small model chosen per org, called through the same LiteLLM proxy under a system key so its cost is tracked as overhead, separate from task cost. The request asks for no reasoning. Its calls return through the capture pipeline like any other; the worker records one as overhead, and nothing more, only when it carries the overhead tag and was made under the system key, since any caller could send the tag.
+- **Output.** A JSON object validated against the schema below; invalid output is retried once, then the previous summary stays. Output cut off at the output limit is not retried, because the same request would be cut off again.
 - **Edits win.** When a user edits a title or description, that field locks. Later summaries appear as a "suggested update" the user can accept.
 
 | Field | Type | Rule |
@@ -215,6 +302,14 @@ All thresholds above are org-configurable defaults, to be tuned against labeled 
 | `proposed_status` | enum | Must cite at least one signal for Tested, Completed or Deployed |
 | `evidence` | list of signal IDs | Shown on the card as "why this status" |
 | `keywords` | up to 8 strings | Used to match planned tasks |
+
+**Findings from the summarizer's first real run (Oct 6, 2026)**
+
+- **A reasoning model used the whole output limit thinking.** None of the first run's eight calls returned JSON, and seven ended at the 400-token limit. Raising the limit to 1,500 did not help and took about 50 to 85 seconds a call; asking for no reasoning returned valid JSON in about 4 seconds and 120 tokens.
+- **Overlapping sweeps summarized one task twice.** A sweep that outlasted the 15-second interval let the next one pick up the same task. Each sweep now claims a task before calling the model.
+- **With only the last assistant message, the model invented the approach.** The flaky-test session froze the clock; the first summary described a retry with backoff. Adding the agent's closing reply for each new turn fixed that description.
+- **Still wrong: Questions.** A read-only question was titled "Fix rounding helpers…" and described a cleanup that never happened. The digest does not say that nothing was edited. This is a judgment change, so it waits for the labeled set (step 20).
+- **The proxy returned no cost header for a zero-cost call.** `x-litellm-response-cost`, which the worker reads for each summary's cost, was absent on the free model. Whether it appears on a priced model is unconfirmed.
 
 **Cost controls.** Summaries target 2% or less of an org's routed spend (see Non-functional requirements). Backfills and re-summarization of closed tasks go through a provider batch API where available; only active tasks use the real-time path.
 
@@ -444,8 +539,8 @@ The product owns its own org, team and role model for dashboard access, and keep
 **Identity and lifecycle**
 
 - Sign-in through OIDC or SAML SSO, with SCIM provisioning and identity-provider groups mapped to teams. Small teams can use email magic links.
-- Admins create labeled keys for service accounts and CI; keys show last use and can be revoked in one click. People never create keys.
-- Deprovisioning through SCIM disables the user, stops their token refresh, revokes any service keys they own and reassigns their open tasks to the team admin. Past tasks keep their history.
+- Admins create labeled keys for service accounts and CI; keys show last use and can be revoked in one click. People never create keys; a developer on a plan has one issued for them (see Sign-in and onboarding).
+- Deprovisioning through SCIM disables the user, stops their token refresh, revokes their plan key and any service keys they own and reassigns their open tasks to the team admin. Past tasks keep their history.
 - Moving a user to another team affects future tasks only.
 - An audit log records membership and role changes, key creation and revocation, privacy and retention changes, manual status changes and exports.
 - Every row carries an `org_id`, enforced with Postgres row-level security, and payload storage uses a separate encryption key per org.
@@ -461,9 +556,19 @@ People never handle router keys. On company-managed machines setup takes no step
 - The server supports two modes:
   - **Token exchange (default).** The helper trades the identity token with the product's auth service for a short-lived LiteLLM user + team key. This works with open-source LiteLLM.
   - **Native JWT.** LiteLLM validates identity-provider tokens itself and maps claims such as `sub` and `groups` to users and teams. This requires a LiteLLM Enterprise license ([JWT auth](https://docs.litellm.ai/docs/proxy/token_auth)).
-- Long-lived keys remain only for service accounts and CI.
-- Offboarding is automatic. Once SCIM disables a user, the helper can no longer refresh, and the last token expires within its lifetime (8 hours by default).
-- **This design does not fit subscription sign-ins.** In Claude Code an active `apiKeyHelper` replaces the developer's plan login, and that traffic is then billed per token to whoever owns the upstream key ([Claude Code docs](https://code.claude.com/docs/en/llm-gateway)). A developer on a plan has to send their identity in a static custom header instead, which cannot be refreshed. Supporting plans therefore needs a different identity path, such as a long-lived per-user key or the machine certificate below.
+- Long-lived keys remain only for service accounts, CI and developers on a plan (see Plan sign-ins below).
+- Offboarding is automatic. Once SCIM disables a user, the helper can no longer refresh, and the last token expires within its lifetime (8 hours by default). A plan user's key is revoked in the same step.
+- **This design does not fit subscription sign-ins.** In Claude Code an active `apiKeyHelper` replaces the developer's plan login, and that traffic is then billed per token to whoever owns the upstream key ([Claude Code docs](https://code.claude.com/docs/en/llm-gateway)). A developer on a plan has to send their identity in a static custom header instead, which cannot be refreshed. Plans are in scope for v1 (decided Oct 6, 2026), so v1 ships two paths: the token helper for API-key traffic, and the plan path below.
+
+**Plan sign-ins (decided Oct 6, 2026)**
+
+A developer on a plan is identified by two things together: a router key that grants access, and the provider account ID their harness already sends, which checks that the key is still used by the person it was issued to.
+
+- **Access: a per-user router key.** Each developer on a plan gets one long-lived LiteLLM key tied to their user and team, sent as `x-litellm-api-key` in a static header. The install command or managed settings writes it, so the developer does not handle it by hand. It is the only thing that decides who may use the router.
+- **Check: the provider account ID.** Plan traffic carries the developer's provider account ID (see Findings from real traffic). The first call on a key binds that ID to the key's user, one per provider.
+- **Mismatches are flagged, not blocked.** A key whose calls carry a different account ID, or an account ID that appears under another user's key, is flagged to admins as a shared or leaked key. The request is still served and stays attributed to the key's user until the user or an admin confirms the new ID or the key is revoked.
+- **The account ID is never a credential.** The harness asserts it and the router cannot verify it, so it never grants access and never chooses the user by itself.
+- **Lifecycle.** The key cannot refresh, so it is revoked on deprovisioning, can be revoked and reissued in one click, shows its last use, and is rotated on a schedule the org sets by re-running the install command or re-pushing managed settings.
 
 **Onboarding paths**
 
@@ -498,7 +603,7 @@ Every call is tied to a person automatically, because each token or key resolves
 4. **CI and service keys.** CI jobs send the person who triggered them in an `x-ambient-work-actor` header, for example the GitHub Actions actor. The router maps it to a user through linked GitHub accounts. Without that header, the team owns the task and the assignee shows as "CI".
 5. **GitHub identity.** Users link their GitHub account once, and the router records their verified commit emails. Commits, PRs, reviews and deploys then map to org users, which is what lets PR and deploy signals land on the right person's card.
 6. **Nothing is dropped.** Calls from keys with no user, and GitHub events from unknown authors, go to an "Unattributed" queue for team admins. Mapping an identity there re-attributes its past activity.
-7. **Shared-key detection.** A personal key used in concurrent sessions from different machines is flagged to admins, since sharing a key breaks per-person attribution.
+7. **Shared-key detection.** A personal key used in concurrent sessions from different machines is flagged to admins, since sharing a key breaks per-person attribution. For a developer on a plan, a key whose calls carry a provider account ID other than the one bound to its user is flagged the same way.
 
 ## Billing alignment and reconciliation
 
@@ -542,15 +647,15 @@ All entities live in Postgres with pgvector for embeddings; request and response
 
 | Entity | Key fields | Notes |
 | --- | --- | --- |
-| `org` | name, SSO config, retention days, summarizer and planning models, contracted rates, subscription cost policy | Tenant root |
+| `org` | name, SSO config, retention days, wrapped payload key, kill switch, summarizer and planning models, contracted rates, subscription cost policy | Tenant root |
 | `team` | name, key prefix (`PAY`), LiteLLM team ID, IdP group, prompt visibility level, auto-status rules, cost center, mapped repositories | Owns tasks |
 | `billing_container` | team, provider, container ID (workspace, project, inference profile), credential reference | One per team per provider |
-| `user` | email, name, SCIM ID, LiteLLM user ID, linked GitHub account, verified commit emails, assigned machine certificates | Can belong to many teams |
+| `user` | email, name, SCIM ID, LiteLLM user ID, linked GitHub account, verified commit emails, bound provider account IDs, assigned machine certificates | Can belong to many teams |
 | `membership` | user, team, role | Role per team; org roles stored on `user` |
-| `api_key` | user, team, LiteLLM key alias, harness label, last used, revoked at | Service accounts and CI only; raw key never stored |
-| `session` | user, team, harness, external session ID, inferred flag, repo, branch, high-water mark | One harness conversation |
-| `call` | LiteLLM call ID, session, user, agent and parent agent IDs, billing container, model, provider, input, output, cache-read and cache-write tokens, estimated cost, reconciled cost, cost state, latency, status, auxiliary flag, payload pointer | One model request |
-| `turn` | session, task, sequence, prompt pointer, start and end | One user prompt and its agent work |
+| `api_key` | user, team, LiteLLM key alias, harness label, last used, revoked at | Service accounts, CI and developers on a plan; raw key never stored |
+| `session` | user, team, harness, external session ID, inferred flag, provider account ID, repo, branch, high-water mark | One harness conversation |
+| `call` | LiteLLM call ID, session, user, agent and parent agent IDs, billing container, model, provider, input, output, cache-read and cache-write tokens, estimated cost, reconciled cost, cost state, latency, status, auxiliary flag, overhead kind, payload pointer | One model request |
+| `turn` | session, task, sequence, the harness's own turn ID, prompt pointer, start and end | One user prompt and its agent work |
 | `task` | team, key (`PAY-142`), title, description, status, status source, field locks, origin (planned or auto), type (task or question), owner, priority, due date, acceptance criteria, parent, repo, branches, token and cost rollups, visibility, last activity | The card |
 | `task_contributor` | task, user, calls, tokens, estimated and reconciled cost | Exact cost per person on a task |
 | `task_link` | task, session, method (key, branch, MCP, suggestion, auto), confidence, linked by | Many sessions per task |
@@ -616,10 +721,14 @@ The router sees source code, prompts and command output, so v1 ships self-hosted
 
 **Requirements**
 
-- **No-storage mode.** With payload retention at 0, bodies pass from the callback to workers in memory, get parsed, and are discarded. Only summaries and signals persist; the trade-off is that tasks cannot be re-segmented or re-summarized later.
+- **No-storage mode.** With payload retention at 0, bodies pass from the callback to workers in memory, get parsed, and are discarded. Only summaries and signals persist; the trade-off is that tasks cannot be re-segmented or re-summarized later. As built: the worker writes no payload for such an org, and the prompt and reply text it keeps for the summarizer is cleared within the hour. Whether bodies travel in memory or through a staged copy is a deployment setting (no directory or bucket configured means in memory), not the org's.
 - **Redaction.** Secrets (API keys, tokens, private keys) are masked by pattern and entropy checks before storage and before summarization. Summarizer output is scanned again. Optional PII masking can use LiteLLM's Presidio guardrail.
+  - **What is masked.** Private key blocks; AWS, GitHub, Slack, Google and Stripe keys; `sk-` keys; JWTs; bearer tokens; passwords in URLs; and the value assigned to a name such as `password`, `secret`, `token` or `api_key` when that value has letters, digits and enough entropy to look generated. A masked value reads `[REDACTED:<kind>]`, so the same input always masks the same way and session hashes stay stable.
+  - **Where.** In the callback, on every string of the request, the response and the error, before anything is stored or queued. In the worker, on prompts, replies and signal details it writes (replays and tests bypass the callback), on the digest before it goes to the summarizer, and on what the summarizer returns. What counts as a secret is defined once, as data, in `packages/redaction/rules.json`; the callback and the worker each load that file, and both run the vectors beside it.
+  - **Known limits.** A password with no digit, or one that is not assigned to a telling name, is not caught. A generated-looking value assigned to a name that merely contains `token` or `secret` is masked even when it is not a secret. Both are to be tuned against the labeled set.
 - **Summarizer residency.** Orgs can pin the summarizer to a specific provider and region, or to a self-hosted model, so content never leaves approved providers.
-- **Encryption.** TLS 1.2 or later in transit; AES-256 at rest with a separate key per org in the cloud KMS; customer-managed keys for enterprise.
+- **Encryption.** TLS 1.2 or later in transit; AES-256 at rest with a separate key per org in the cloud KMS; customer-managed keys for enterprise. As built: each org gets a random 256-bit key the first time it stores a payload, kept on the org row wrapped by a master key; each payload is sealed with AES-256-GCM and bound to its storage path, so it cannot be read under another org's key or moved between orgs.
+- **Retention sweep.** Hourly, per org. Payload objects go by day once the whole day is past the payload retention; the prompt and reply text on `turn` go at the same age; `call` rows go after the metadata retention, with task and contributor totals kept as they were rolled up. Staged bodies no worker claimed go after two days. Known limit: a task still receiving calls after its oldest calls have been deleted would have its totals recomputed from the calls that remain.
 - **Prompt access.** Raw prompts appear in the dashboard only at the team's chosen visibility level, and every view is written to the audit log.
 - **Transparency.** Users can see everything collected about their own work, and the setup page states plainly what is captured.
 - **LiteLLM hardening.** Keep LiteLLM patched; 2026 disclosures include privilege-escalation CVEs in its proxy ([Obsidian Security](https://www.obsidiansecurity.com/blog/litellm-privilege-escalation-rce)). The LiteLLM admin UI and management API stay on the internal network, and end users authenticate to the product's own dashboard instead.
@@ -641,7 +750,7 @@ The model path must be as fast and available as plain LiteLLM; the tracking path
 | Storage | Payloads per call | Only messages new since the session's previous call, not the full resent history |
 | Cost | Summarization and planning overhead | 2% or less of the org's routed spend per month; alert at 1.5% |
 | Cost | Behavior at the cap | Pause non-urgent summaries; new cards fall back to the first prompt, cut to 80 characters, as the title |
-| Operability | Metrics and alerts | Queue lag, callback errors, dropped records, summarizer latency and spend, exported to Prometheus |
+| Operability | Metrics and alerts | Queue lag, callback errors, dropped records, summarizer latency and spend, exported to Prometheus. As built: `/metrics` on the callback (inside the proxy) and on the worker, and alert rules for dropped records, callback errors, an unreachable stream, withheld bodies, an unsupported LiteLLM release, a missing worker, queue lag over 60 seconds, dead letters, a failing summarizer, overhead above 1.5% of routed spend, and a kill switch left on |
 | Compatibility | Harness drift | CI runs end-to-end tests for each supported harness (Claude Code, Codex, OpenCode, Muse Code, Grok Build, GitHub Copilot) against each new release weekly, since headers and body fields change over releases |
 | Deployment | Packaging | Helm chart and a Docker Compose file; Postgres 15+, Redis 7+, S3-compatible storage; a pinned supported LiteLLM version range |
 | Browsers | Dashboard | Last two versions of Chrome, Edge, Firefox and Safari |
@@ -679,7 +788,7 @@ Because the product's value rests on judgment calls, its main test asset is a la
 
 1. **Shadow mode.** New orgs, and new model or rule versions, first run invisibly: tasks and statuses are computed and compared against labels or later user corrections, but the board does not change.
 2. **Gradual exposure.** Feature flags turn changes on for internal teams, then a few design-partner orgs, then everyone.
-3. **Kill switch.** One setting reduces the router to plain pass-through with cost capture, stopping summaries, status changes and hook responses without touching model traffic.
+3. **Kill switch.** One setting reduces the router to plain pass-through with cost capture, stopping summaries, status changes and hook responses without touching model traffic. As built: a flag on the org, set with `pnpm kill-switch on` and written to the audit log. While it is on the worker records each call with its user, team, tokens and cost and does nothing else: the body is not parsed and not stored, no session, turn, task or status change is made, and no summary is requested. The dashboard says that tracking is paused. Work done while it is on does not become tasks afterwards.
 4. **Gate evidence.** Each rollout gate in Milestones is judged on labeled-set results and shadow-mode comparisons, not spot checks.
 
 ## Success metrics
@@ -704,7 +813,7 @@ The product reaches outside users at the partner beta, after a capture spike and
 
 &#91;embedded content: phased rollout · 4 phases, 3 gates\]
 
-Each diamond is a gate; the next phase starts only when its criteria hold for two consecutive weeks. As of Oct 5, 2026 the capture spike has run and passed informally (see Implementation status); the internal alpha has not started, and no gate has been formally assessed. After GA: two-way Jira and Linear sync, GitLab support, and a decision on a hosted offering.
+Each diamond is a gate; the next phase starts only when its criteria hold for two consecutive weeks. As of Oct 6, 2026 the capture spike has run and passed informally (see Implementation status); the internal alpha has not started, and no gate has been formally assessed. The work between here and each phase is listed step by step under Remaining work, in order. After GA: two-way Jira and Linear sync, GitLab support, and a decision on a hosted offering.
 
 ## Risks and open questions
 
@@ -725,9 +834,9 @@ The biggest risk is trust: if statuses are wrong or developers feel watched, the
 
 - [ ] Should Completed default to "PR opened" or "PR merged"? Teams can change it, but the default shapes first impressions.
 - [ ] Can Muse Code be pointed at a custom base URL? Its documentation describes no provider or endpoint setting. If it cannot, it falls under the non-goal for such harnesses and could be tracked only if Meta adds one.
-- [ ] Is subscription-authenticated traffic in scope for v1 (Claude Code signed in with a Claude plan, Codex signed in with ChatGPT), or API keys only? Both were shown to work in Oct 2026 (see Harness integrations), so this is now a product decision, not a feasibility one.
-- [ ] If subscriptions are in scope, how are those developers identified? The token helper cannot be used with a plan login.
-- [ ] Does Claude Code's prompt caching survive the router? Unconfirmed after one test session.
+- [x] Is subscription-authenticated traffic in scope for v1 (Claude Code signed in with a Claude plan, Codex signed in with ChatGPT), or API keys only? **Decided Oct 6, 2026: in scope for v1.** Both were shown to work in Oct 2026 (see Harness integrations).
+- [x] Subscriptions are in scope, so how are those developers identified? The token helper cannot be used with a plan login. **Decided Oct 6, 2026:** a long-lived per-user router key in a static header decides access, and the provider account ID the harness already sends is bound to that user as a check (see Plan sign-ins under Sign-in and onboarding).
+- [x] Does Claude Code's prompt caching survive the router? **Yes (Oct 6, 2026),** within a session and across sessions. The cost difference seen earlier came from tool search being off behind a custom base URL, which `ENABLE_TOOL_SEARCH=true` fixes.
 - [ ] Should Claude Code ever be routed to non-Anthropic models, given the field incompatibilities?
 - [ ] When do we offer a hosted version, if ever, given the sensitivity of the data?
 - [ ] How should shared or paired sessions be attributed when two people drive one agent?

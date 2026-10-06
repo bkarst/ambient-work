@@ -1,0 +1,1 @@
+ALTER TABLE "turn" ADD COLUMN "external_turn_id" text;

@@ -6,7 +6,7 @@
 //   pnpm replay --via-proxy http://localhost:4000 [--no-stream]
 //                                  send the requests through a running dev proxy instead (router/dev-proxy.sh)
 import { Redis } from "ioredis";
-import { STREAM } from "../consumer";
+import { loadConfig } from "../config";
 import type { CallRecord } from "../record";
 import { SCENARIOS, type ScenarioName } from "./scenarios";
 import { shiftRecords } from "./sim";
@@ -33,7 +33,8 @@ async function viaProxy(record: CallRecord) {
   if (!res.ok) throw new Error(`${record.route} -> HTTP ${res.status}: ${text.slice(0, 300)}`);
 }
 
-const redis = new Redis(process.env.AMBIENT_REDIS_URL ?? "redis://localhost:6379", { lazyConnect: true });
+const { redisUrl, stream: STREAM } = loadConfig();
+const redis = new Redis(redisUrl, { lazyConnect: true });
 let sent = 0;
 for (const [i, name] of names.entries()) {
   // Stagger scenarios so the board shows a spread of "last activity" times.
