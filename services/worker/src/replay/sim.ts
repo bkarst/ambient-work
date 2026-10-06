@@ -10,6 +10,8 @@ export interface ToolStep {
   result: string;
   /** Non-zero exit / tool error. */
   failed?: boolean;
+  /** The parts of the tool's output exactly as the harness sent them, where the usual shape does not apply. */
+  parts?: string[];
 }
 
 export interface SimOptions {
@@ -242,7 +244,7 @@ export class ClaudeCodeSim extends Sim {
   }
 }
 
-// Shapes below follow a captured Codex 0.157 session signed in with ChatGPT and routed through
+// Shapes below follow captured Codex 0.157 and 0.160.1 sessions signed in with ChatGPT and routed through
 // the proxy's pass-through endpoint: tools and instructions travel as input items, and the agent
 // runs commands by writing JavaScript for a custom `exec` tool.
 export class CodexSim extends Sim {
@@ -290,8 +292,7 @@ export class CodexSim extends Sim {
           call_id: callId,
           output: [
             { type: "input_text", text: "Script completed\nWall time 0.4 seconds\nOutput:\n" },
-            { type: "input_text", text: t.result },
-            { type: "input_text", text: `exit_code=${t.failed ? 1 : 0}` },
+            ...(t.parts ?? [t.result, `exit_code=${t.failed ? 1 : 0}`]).map((text) => ({ type: "input_text", text })),
           ],
         });
       } else {
@@ -312,8 +313,10 @@ export class CodexSim extends Sim {
       model,
       provider: "openai",
       headers: {
-        "user-agent": "codex_exec/0.157.0 (Mac OS 26.3.1; arm64)",
+        "user-agent": "codex_exec/0.160.1 (Mac OS 26.3.1; arm64)",
         originator: "codex_exec",
+        // On a ChatGPT sign-in, the account the session runs on.
+        "chatgpt-account-id": deterministicId(`chatgpt:${this.opts.litellmUserId}`),
         "x-codex-turn-metadata": JSON.stringify(metadata),
         "session-id": this.opts.sessionId,
         "thread-id": this.opts.sessionId,
@@ -519,6 +522,25 @@ export const sh = (command: string, result: string, failed = false): ToolStep =>
   input: `const r = await tools.exec_command({cmd:${JSON.stringify(command)},"yield_time_ms":10000}); text(r.output);\n`,
   result,
   failed,
+});
+/** What `tools.exec_command` returns, printed whole, as scripts written by Codex 0.160 do. */
+const commandResult = (output: string, failed: boolean) =>
+  JSON.stringify({ chunk_id: "a47089", wall_time_seconds: 1.49, exit_code: failed ? 1 : 0, original_token_count: Math.ceil(output.length / 4), output });
+/** A Codex 0.160 step: the script prints the command's whole result object, exit code included. */
+export const shResult = (command: string, result: string, failed = false): ToolStep => ({
+  name: "exec",
+  input: `text(await tools.exec_command({cmd:${JSON.stringify(command)},"max_output_tokens":2000}));\n`,
+  result,
+  failed,
+  parts: [commandResult(result, failed)],
+});
+/** A Codex 0.160 step that patches a file and runs a command in one script. The patch prints `{}`. */
+export const patchThenRun = (file: string, command: string, result: string, failed = false): ToolStep => ({
+  name: "exec",
+  input: `text(await tools.apply_patch(${JSON.stringify(`*** Begin Patch\n*** Update File: ${file}\n@@\n-a\n+b\n*** End Patch`)}));\ntext(await tools.exec_command({cmd:${JSON.stringify(command)},"max_output_tokens":2000}));\n`,
+  result,
+  failed,
+  parts: ["{}", commandResult(result, failed)],
 });
 export const edit = (file: string): ToolStep => ({ name: "Edit", input: { file_path: file, old_string: "a", new_string: "b" }, result: `The file ${file} has been updated.` });
 export const read = (file: string): ToolStep => ({ name: "Read", input: { file_path: file }, result: "1\t// …file contents…" });

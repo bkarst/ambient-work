@@ -120,12 +120,14 @@ export function extractSignals(all: Msg[], fresh: Msg[], rules: CommandRules): E
         continue;
       }
       if (!SHELL_TOOLS.has(call.name)) continue;
-      if (typeof call.input === "string" && /\btools\.apply_patch\b/.test(call.input)) {
-        // A patch applied from a code-mode script.
-        out.hasWork = true;
-        if (ok !== false) add(call.id, "edit", true, { files: editedPaths({ ...call, input: call.input.replace(/\\n/g, "\n") }), tool: "apply_patch" });
-      }
       const command = shellCommand(call.input);
+      if (typeof call.input === "string" && /\btools\.apply_patch\b/.test(call.input)) {
+        // A patch applied from a code-mode script. When the same script goes on to run a command,
+        // a non-zero exit is that command's: the patch came first and went in. Counting an edit
+        // that did not happen can only hold a status back, never move it forward.
+        out.hasWork = true;
+        if (ok !== false || command) add(call.id, "edit", true, { files: editedPaths({ ...call, input: call.input.replace(/\\n/g, "\n") }), tool: "apply_patch" });
+      }
       if (!command) continue;
 
       // Codex applies patches through the shell.

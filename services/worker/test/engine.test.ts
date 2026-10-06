@@ -5,7 +5,7 @@ import { asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processCall } from "../src/engine";
 import { flakyLoginDeploy, flakyLoginTest, orderHistory, plannedRateLimit, question, unattributed, webhookRetry } from "../src/replay/scenarios";
-import { bash, ClaudeCodeSim, CodexSim, edit, sh, shiftRecords } from "../src/replay/sim";
+import { bash, ClaudeCodeSim, CodexSim, edit, patchThenRun, sh, shiftRecords, shResult } from "../src/replay/sim";
 import { replay, statusEvents, taskByKey, useDatabase } from "./db";
 
 const db = useDatabase();
@@ -229,6 +229,42 @@ describe("compaction", () => {
     expect(t.status).toBe("in_progress");
     const [sess] = await db.select().from(session);
     expect(sess.providerAccountId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("Codex 0.160", () => {
+  const codex = () => new CodexSim({ sessionId: "01a111fe-7777-7000-8000-000000000016", litellmUserId: "user-lee", litellmTeamId: "team-payments", cwd: "/Users/lee/src/payments-api" });
+
+  it("reaches Tested when one script patches a file and runs the tests, and prints the result object", async () => {
+    const s = codex();
+    s.prompt("Fix the failing test in calc.")
+      .agent("", [shResult("cat calc.py test_calc.py", "def add(a, b):\n    return a - b\n")])
+      .agent("", [patchThenRun("/Users/lee/src/payments-api/calc.py", "python3 -m unittest", "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n")])
+      .agent("Fixed.");
+    await replay(db, s.records);
+    const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
+    expect(t).toMatchObject({ status: "tested", type: "task" });
+    const signals = await db.select({ kind: signal.kind, outcome: signal.outcome, details: signal.details }).from(signal).orderBy(asc(signal.seq));
+    expect(signals).toMatchObject([
+      { kind: "edit", outcome: "success", details: { files: ["/Users/lee/src/payments-api/calc.py"] } },
+      { kind: "test_run", outcome: "success", details: { command: "python3 -m unittest", runner: "unittest" } },
+    ]);
+    // The account the plan session ran on, from the header a ChatGPT sign-in sends.
+    expect((await db.select().from(session))[0].providerAccountId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("holds the task In progress when the run its script printed exited non-zero", async () => {
+    const s = codex();
+    s.prompt("Fix the failing test in calc.")
+      .agent("", [patchThenRun("/Users/lee/src/payments-api/calc.py", "python3 -m unittest", "F.\nFAILED (failures=1)\n", true)])
+      .agent("Still failing.");
+    await replay(db, s.records);
+    const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
+    expect(t.status).toBe("in_progress");
+    expect(await db.select({ kind: signal.kind, outcome: signal.outcome }).from(signal).orderBy(asc(signal.seq))).toEqual([
+      { kind: "edit", outcome: "success" },
+      { kind: "test_run", outcome: "failure" },
+    ]);
   });
 });
 

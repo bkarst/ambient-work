@@ -86,8 +86,37 @@ export function parseAnthropicBody(body: unknown): Transcript {
   };
 }
 
+/**
+ * What one part of a code-mode result holds, when the script printed a command's whole result
+ * object rather than just its output: `text(await tools.exec_command({…}))`, as Codex 0.160 writes
+ * it, gives `{"chunk_id":…,"exit_code":0,"output":"…"}`. Null for any other text.
+ */
+function commandResult(text: string): { output: string; exitCode: number | null } | null {
+  if (!text.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(text) as Obj;
+    if (!isObj(parsed)) return null;
+    // An empty object is what a script prints for a step with nothing to report, such as a patch.
+    if (!Object.keys(parsed).length) return { output: "", exitCode: null };
+    if (typeof parsed.output !== "string" || !("exit_code" in parsed)) return null;
+    return { output: parsed.output, exitCode: toInt(parsed.exit_code) };
+  } catch {
+    return null;
+  }
+}
+
 /** Codex wraps shell output either as JSON with metadata or as a text header; pull the exit code from both. */
 function parseToolOutput(raw: unknown): { output: string; exitCode: number | null } {
+  if (Array.isArray(raw)) {
+    const results = raw.map((part) => (isObj(part) && typeof part.text === "string" ? commandResult(part.text) : null));
+    if (results.some((r) => r?.output || r?.exitCode != null)) {
+      // One script can run several commands. The output is theirs in order, and the script
+      // counts as failed if any of them did.
+      const codes = results.flatMap((r) => (r?.exitCode != null ? [r.exitCode] : []));
+      const output = raw.map((part, i) => results[i]?.output ?? (isObj(part) && typeof part.text === "string" ? part.text : "")).filter(Boolean).join("\n");
+      return { output, exitCode: codes.length ? (codes.find((c) => c !== 0) ?? 0) : null };
+    }
+  }
   let text = typeof raw === "string" ? raw : textOf(raw) || (raw == null ? "" : JSON.stringify(raw));
   let exitCode: number | null = null;
   if (text.startsWith("{")) {
