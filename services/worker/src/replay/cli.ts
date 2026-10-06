@@ -23,7 +23,8 @@ for (const n of names) if (!(n in SCENARIOS)) throw new Error(`unknown scenario 
 /** Sends the scripted request through a running proxy, as the harness would, using the dev keys. */
 async function viaProxy(record: CallRecord) {
   const request = { ...(record.payload!.request as object), ...(noStream ? { stream: false } : {}) };
-  const key = `sk-dev-${record.litellm_user_id?.replace("user-", "") ?? "unknown"}`;
+  const shared: Record<string, string> = { "ambient-work-enrollment": "sk-dev-enroll", "ambient-work-system": "sk-dev-system" };
+  const key = shared[record.litellm_user_id ?? ""] ?? `sk-dev-${record.litellm_user_id?.replace("user-", "") ?? "unknown"}`;
   const res = await fetch(`${proxy}${record.route}`, {
     method: "POST",
     headers: { ...record.headers, "content-type": "application/json", authorization: `Bearer ${key}`, "x-api-key": key },

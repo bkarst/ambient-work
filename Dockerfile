@@ -16,6 +16,8 @@ RUN pnpm install --frozen-lockfile
 COPY packages packages
 COPY services services
 COPY apps apps
+# The dashboard serves the install command from here.
+COPY installer installer
 
 # Also runs migrations, the seed and the kill switch: `pnpm db:migrate`, `pnpm kill-switch on`.
 FROM base AS worker

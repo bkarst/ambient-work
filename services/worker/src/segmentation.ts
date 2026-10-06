@@ -1,11 +1,12 @@
 // Task segmentation (spec § Task detection and summarization): which task a new turn belongs to.
 // Cheap signals decide: an explicit task key, the same branch, a short gap, or a recent open task
 // on the same repository and branch. Runs inside the transaction that processes the call.
-import { session, task, taskEvent, taskLink, teamRepo, type LinkMethod, type Tx } from "@ambient/db";
+import { membership, session, task, taskEvent, taskLink, team, teamRepo, type LinkMethod, type Tx } from "@ambient/db";
 import { and, desc, eq, gte, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isDefaultBranch } from "./status";
 import { allocateTaskKey } from "./tasks";
+import type { Verdict } from "./same-task";
 import { fallbackTitle } from "./turns";
 
 /** Segmentation thresholds. Org-configurable defaults in the spec; constants until that setting exists. */
@@ -23,10 +24,54 @@ function keysIn(text: string | null | undefined): string[] {
 
 /**
  * Until git output names the repository, a session only knows its directory name, so `payments-api`
- * has to match a mapped or recorded `acme/payments-api`.
+ * has to match a mapped or recorded `acme/payments-api`, and once it does know, `acme/payments-api`
+ * has to match a board that was opened under the bare `payments-api`.
  */
 function repoMatches(column: AnyPgColumn, repo: string) {
-  return repo.includes("/") ? eq(column, repo) : or(eq(column, repo), like(column, `%/${repo}`))!;
+  const slash = repo.lastIndexOf("/");
+  if (slash < 0) return or(eq(column, repo), like(column, `%/${repo}`))!;
+  return or(eq(column, repo), eq(column, repo.slice(slash + 1)))!;
+}
+
+/** The repository's own name: `acme/payments-api` → `payments-api`. */
+const projectName = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1).replace(/\.git$/, "");
+
+/** A key prefix for a new board: PAY for payments-api, as the seed names its boards, then AW, PAY2… until one is free. */
+async function freePrefix(tx: Tx, orgId: string, name: string): Promise<string> {
+  const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const letters = (words[0] ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const base = letters.slice(0, 3) || "PRJ";
+  const taken = new Set((await tx.select({ p: team.keyPrefix }).from(team).where(eq(team.orgId, orgId))).map((r) => r.p));
+  const initials = words.map((w) => w[0].toUpperCase()).join("");
+  const candidates = [base, ...(initials.length > 1 ? [initials] : [])];
+  for (let n = 2; candidates.length < 50; n++) candidates.push(`${base}${n}`);
+  return candidates.find((c) => !taken.has(c))!;
+}
+
+/**
+ * The board a task in this repository belongs to. A repository nobody has mapped gets a board of
+ * its own, named after the project, with the session's user as its admin: no one has to set the
+ * project up by hand. Without a repository the user's default team is all there is.
+ */
+async function teamForProject(tx: Tx, s: SessionRow): Promise<string | null> {
+  if (!s.repo) return s.teamId;
+  const [mapped] = await tx.select().from(teamRepo).where(and(eq(teamRepo.orgId, s.orgId), repoMatches(teamRepo.repo, s.repo)));
+  if (mapped) {
+    // The session learnt the full name of a repository mapped under its bare one: keep the better name.
+    if (s.repo.includes("/") && !mapped.repo.includes("/")) await tx.update(teamRepo).set({ repo: s.repo }).where(and(eq(teamRepo.orgId, s.orgId), eq(teamRepo.repo, mapped.repo)));
+    return mapped.teamId;
+  }
+  // Only a known person opens a board. Traffic nobody is tied to yet waits in the Unattributed queue
+  // and is given to its person later (attribution.ts), project and all.
+  if (!s.userId) return s.teamId;
+  const name = projectName(s.repo);
+  const [created] = await tx
+    .insert(team)
+    .values({ orgId: s.orgId, name, keyPrefix: await freePrefix(tx, s.orgId, name) })
+    .returning({ id: team.id });
+  await tx.insert(teamRepo).values({ orgId: s.orgId, teamId: created.id, repo: s.repo });
+  await tx.insert(membership).values({ orgId: s.orgId, userId: s.userId, teamId: created.id, role: "admin" }).onConflictDoNothing();
+  return created.id;
 }
 
 /** The explicitly named task, if any: an `x-task-id` header, a key in the branch name, or a key in the prompt. */
@@ -77,7 +122,11 @@ async function linkSession(tx: Tx, s: SessionRow, t: TaskRow, method: LinkMethod
   if (Object.keys(patch).length) await tx.update(task).set(patch).where(eq(task.id, t.id));
 }
 
-/** Decides which task a new turn belongs to: an existing one, or a new automatic task. */
+/**
+ * Decides which task a new turn belongs to: an existing one, or a new automatic task.
+ * @param verdict what the prompt's meaning says about the current task (same-task.ts); null when
+ *   nothing could judge it, and branch and timing decide instead
+ */
 export async function assignTask(
   tx: Tx,
   s: SessionRow,
@@ -85,6 +134,7 @@ export async function assignTask(
   header: string | undefined,
   at: Date,
   previousCallAt: Date | null,
+  verdict: Verdict | null = null,
 ): Promise<string | null> {
   const explicit = await explicitTask(tx, s.orgId, header, s.branch, prompt);
   if (explicit) {
@@ -99,10 +149,14 @@ export async function assignTask(
       // Deployed is terminal: new work opens a follow-up task linked to it.
       followUpOf = current.id;
     } else if (current && !current.archivedAt) {
-      const sameBranch = !!s.branch && !isDefaultBranch(s.branch) && current.branches.includes(s.branch);
-      const recent = !!previousCallAt && at.getTime() - previousCallAt.getTime() < CONTINUE_GAP_MS;
-      // TODO(summarizer): ambiguous turns should go to embedding similarity and `is_new_task`.
-      if (sameBranch || recent) return current.id;
+      if (verdict) {
+        // The prompt said: it continues the task, or it is a new one and falls through to open it.
+        if (verdict === "continue") return current.id;
+      } else {
+        const sameBranch = !!s.branch && !isDefaultBranch(s.branch) && current.branches.includes(s.branch);
+        const recent = !!previousCallAt && at.getTime() - previousCallAt.getTime() < CONTINUE_GAP_MS;
+        if (sameBranch || recent) return current.id;
+      }
     }
   } else if (s.userId && s.repo && s.branch && !isDefaultBranch(s.branch)) {
     // A new session resumes an open task by the same user on the same repository and branch.
@@ -128,13 +182,8 @@ export async function assignTask(
     }
   }
 
-  // A task belongs to the team mapped to the repository, else the team the key resolved to.
-  let teamId = s.teamId;
-  if (s.repo) {
-    const [mapped] = await tx.select().from(teamRepo).where(and(eq(teamRepo.orgId, s.orgId), repoMatches(teamRepo.repo, s.repo)));
-    if (mapped) teamId = mapped.teamId;
-  }
-  if (!teamId) return null; // stays in the Unattributed queue until an admin maps the identity
+  const teamId = await teamForProject(tx, s);
+  if (!teamId) return null; // no repository and no team: stays in the Unattributed queue until an admin maps the identity
 
   const [created] = await tx
     .insert(task)

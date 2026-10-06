@@ -55,8 +55,16 @@ function toInt(v: unknown): number | null {
 export function parseAnthropicBody(body: unknown): Transcript {
   const b = isObj(body) ? body : {};
   const messages: Msg[] = [];
+  // Claude Code 2.1.29x sends its environment (working directory, branch) as a `system` message
+  // among the messages (beta mid-conversation-system), not in the system prompt.
+  const systemParts = [textOf(b.system)];
   for (const m of arr(b.messages)) {
-    if (!isObj(m) || (m.role !== "user" && m.role !== "assistant")) continue;
+    if (!isObj(m)) continue;
+    if (m.role === "system") {
+      systemParts.push(textOf(m.content));
+      continue;
+    }
+    if (m.role !== "user" && m.role !== "assistant") continue;
     const parts: Part[] = [];
     if (typeof m.content === "string") {
       parts.push({ type: "text", text: m.content });
@@ -79,7 +87,7 @@ export function parseAnthropicBody(body: unknown): Transcript {
     messages.push({ role: m.role, parts });
   }
   return {
-    system: textOf(b.system),
+    system: systemParts.filter(Boolean).join("\n"),
     messages,
     hasTools: arr(b.tools).length > 0,
     maxOutputTokens: toInt(b.max_tokens),

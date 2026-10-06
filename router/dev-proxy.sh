@@ -10,6 +10,10 @@ set -a; [ -f ../.env ] && . ../.env; set +a
 
 PORT="${PORT:-4000}"
 MODE="${MODE:-stub}"
+# An enrolled machine has ANTHROPIC_BASE_URL pointing at this proxy (connect.py writes it into
+# Claude Code's settings, and Claude Code exports it to the shells it runs). LiteLLM reads the same
+# variable for its own upstream, so left in place the proxy would forward every request to itself.
+unset ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_AUTH_TOKEN OPENAI_BASE_URL
 CONFIG=config.dev.yaml
 case "$MODE" in
   stub)

@@ -3,11 +3,15 @@ import { asc, eq } from "drizzle-orm";
 import { switchDevUserAction } from "@/app/actions";
 import { LiveRefresh } from "@/components/live-refresh";
 import { AutoSubmitSelect, Nav } from "@/components/sidebar";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { orgExists } from "@/lib/first-run";
 import { trackingPaused } from "@/lib/queries";
-import { AccessError, devAuthEnabled, getViewer, type Viewer } from "@/lib/viewer";
+import { AccessError, devAuthEnabled, getViewer, seesSettings, type Viewer } from "@/lib/viewer";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // A deployment nobody has set up yet has one page to show.
+  if (!(await orgExists())) redirect("/welcome");
   let viewer: Viewer;
   try {
     viewer = await getViewer();
@@ -28,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="flex h-full">
       <aside className="flex w-44 shrink-0 flex-col border-r border-line bg-surface px-3 py-4">
         <p className="mb-4 px-2.5 text-title font-semibold tracking-tight">Ambient Work</p>
-        <Nav />
+        <Nav settings={seesSettings(viewer)} />
         <div className="mt-auto px-2.5 text-meta text-muted">
           {everyone.length > 0 ? (
             <form action={switchDevUserAction}>

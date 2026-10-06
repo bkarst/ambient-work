@@ -1,6 +1,6 @@
 // Harness adapters (spec § Harness integrations, requirement 1). Each declares how to detect its
 // harness, read session and agent ids, parse the request body, and classify auxiliary calls.
-import type { Harness } from "@ambient/db";
+import type { AccountProvider, Harness } from "@ambient/db";
 import type { CallRecord } from "./record";
 import { parseAnthropicBody, parseChatBody, parseResponsesBody, sha, type Transcript } from "./transcript";
 
@@ -10,6 +10,17 @@ export interface SessionRef {
   inferred: boolean;
   agentId: string | null;
   parentAgentId: string | null;
+}
+
+export interface ProviderAccount {
+  provider: AccountProvider;
+  id: string;
+}
+
+/** Of two directories, the one that contains the other; when neither does, the first. */
+export function outerDir(first: string, second: string): string {
+  const inside = (dir: string, parent: string) => dir === parent || dir.startsWith(parent.endsWith("/") ? parent : `${parent}/`);
+  return inside(first, second) ? second : first;
 }
 
 export interface WorkContext {
@@ -30,7 +41,7 @@ export interface HarnessAdapter {
   userTexts?(texts: string[]): string[];
   context(transcript: Transcript): WorkContext;
   /** The provider account the harness is signed in to, which plan traffic carries. An identifier, never a credential. */
-  account?(record: CallRecord, body: unknown): string | null;
+  account?(record: CallRecord, body: unknown): ProviderAccount | null;
   /** The harness's own id for the turn a call belongs to, the same on every call of that turn. */
   turnId?(record: CallRecord, body: unknown): string | null;
 }
@@ -105,21 +116,38 @@ const claudeCode: HarnessAdapter = {
     if (!isObj(body) || !isObj(body.metadata) || typeof body.metadata.user_id !== "string") return null;
     try {
       const id = (JSON.parse(body.metadata.user_id) as Obj).account_uuid;
-      return typeof id === "string" ? id : null;
+      return typeof id === "string" ? { provider: "anthropic", id } : null;
     } catch {
       return null;
     }
   },
   context(t) {
     // The environment block has moved between releases: older ones put it in the system prompt,
-    // 2.1.x sends it as a <system-reminder> in the first user message.
-    const first = t.messages[0];
-    const preamble = first?.role === "user" ? first.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n") : "";
-    const text = `${t.system}\n${preamble}`;
-    return {
-      cwd: /(?:Primary working directory|Working directory): (.+)/.exec(text)?.[1].trim() ?? null,
-      branch: /Current branch: (\S+)/.exec(text)?.[1] ?? null,
+    // 2.1.x sends it as a <system-reminder> in a user message. With server-side threads (2.1.291+)
+    // a request carries only its new messages, so the block can turn up in any of them, and the
+    // first message of a session may never pass through here at all. Every user message is read,
+    // and the latest block wins.
+    // The project is the directory the session works in, not where its last shell command ran. A
+    // change of directory reads "Primary working directory: /new (was /old)"; of the two, the one
+    // that contains the other is the project's (outerDir), and otherwise the earlier one stands.
+    const dirIn = (text: string) => {
+      const m = /(?:Primary working directory|Working directory): (.+)/.exec(text);
+      if (!m) return null;
+      const was = /^(.*?)\s+\(was (.+)\)\s*$/.exec(m[1]);
+      return was ? outerDir(was[2].trim(), was[1].trim()) : m[1].trim();
     };
+    let cwd = dirIn(t.system);
+    let branch = /Current branch: (\S+)/.exec(t.system)?.[1] ?? null;
+    for (const m of t.messages) {
+      if (m.role !== "user") continue;
+      for (const p of m.parts) {
+        if (p.type !== "text" || !p.text.includes("<system-reminder>")) continue;
+        const d = dirIn(p.text);
+        if (d) cwd = cwd ? outerDir(cwd, d) : d;
+        branch = /Current branch: (\S+)/.exec(p.text)?.[1] ?? branch;
+      }
+    }
+    return { cwd, branch };
   },
 };
 
@@ -167,8 +195,8 @@ const codex: HarnessAdapter = {
       .join("\n")}`;
     return { cwd: /<cwd>([^<]+)<\/cwd>/.exec(all)?.[1].trim() ?? null, branch: null };
   },
-  // Not yet seen in a stored capture: the header is in the pass-through test fixture only.
-  account: (record) => record.headers["chatgpt-account-id"] ?? null,
+  // On every call of a session signed in with ChatGPT (confirmed on 0.160.1).
+  account: (record) => (record.headers["chatgpt-account-id"] ? { provider: "openai", id: record.headers["chatgpt-account-id"] } : null),
   // 0.157 sends one turn_id on every call of a turn, in the turn metadata header and in the body.
   turnId(record, body) {
     try {
@@ -244,7 +272,7 @@ const openCode: HarnessAdapter = {
   userText(text) {
     const stripped = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
     // `opencode run "fix the test"` re-quotes any argument that contains a space.
-    const quoted = /^"((?:[^"\\]|\\.)*)"$/s.exec(stripped);
+    const quoted = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(stripped);
     return quoted ? quoted[1].replace(/\\"/g, '"') : stripped;
   },
   context(t) {

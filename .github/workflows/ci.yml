@@ -62,20 +62,18 @@ jobs:
           enable-cache: true
       - run: uv sync --extra proxy --extra s3
       - run: uv run pytest
+      # The install command has no dependencies and has to run on the Python a Mac ships with.
+      - run: python3 -m unittest discover ../installer/tests
 
   compose:
     name: Compose stack
     runs-on: ubuntu-latest
-    env:
-      MINIO_ROOT_PASSWORD: ci-minio-password
-      LITELLM_MASTER_KEY: sk-ci-master-key
     steps:
       - uses: actions/checkout@v4
       - name: Check the Prometheus config and alert rules
         run: docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus check config /etc/prometheus/prometheus.yml
-      - name: Make a payload master key
-        run: echo "AMBIENT_PAYLOAD_MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-      # The stub provider answers model calls, so nothing here reaches a real provider.
+      # Nothing is set first: the stack has to generate its own secrets. The stub provider answers
+      # model calls, so nothing here reaches a real provider.
       - name: Build and start the stack
         run: docker compose -f compose.yaml -f compose.stub.yaml up --build --detach
       - name: Send a call through it and check it was tracked

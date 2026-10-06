@@ -2,7 +2,7 @@
 // At-least-once delivery; the engine is idempotent on the call id, so redelivery is safe.
 import type { Db } from "@ambient/db";
 import type { Redis } from "ioredis";
-import { DEFAULT_STREAM } from "./config";
+import { DEFAULT_STREAM, type ModelConfig } from "./config";
 import { processAndStore } from "./engine";
 import { metrics } from "./metrics";
 import { loadStaged, type PayloadStorage } from "./payload-vault";
@@ -34,8 +34,12 @@ export interface RunOptions {
   storage?: PayloadStorage;
   /** LiteLLM user id of the product's own key. */
   systemUserId?: string;
+  /** LiteLLM user id of the org's enrollment token. */
+  enrollmentUserId?: string;
   /** Development only: leave the staged full bodies in place after processing. */
   keepStaged?: boolean;
+  /** The product's own model access, for judging whether a prompt continues the current task; off without it. */
+  model?: ModelConfig | null;
 }
 
 /** What handling one entry needs, the same for every entry of a run. */
@@ -68,7 +72,7 @@ async function handle(run: Run, [id, fields]: Entry): Promise<void> {
     const started = performance.now();
     const record = callRecordSchema.parse(JSON.parse(field(fields, "data") ?? "null"));
     const payload = await loadStaged(storage.pointers, record);
-    const result = await processAndStore(db, record, payload, { payloads: storage.vault, systemUserId: run.opts.systemUserId });
+    const result = await processAndStore(db, record, payload, { payloads: storage.vault, systemUserId: run.opts.systemUserId, enrollmentUserId: run.opts.enrollmentUserId, model: run.opts.model });
     if (result.duplicate) stats.duplicates++;
     else stats.processed++;
     await redis.xack(stream, GROUP, id);

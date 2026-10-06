@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx --env-file-if-exists=../../.env watch src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "tsx --env-file-if-exists=../../.env src/main.ts",
     "replay": "tsx --env-file-if-exists=../../.env src/replay/cli.ts",
     "test": "vitest run",
@@ -25,6 +25,7 @@
   },
   "exports": {
     "./tasks": "./src/tasks.ts",
+    "./attribution": "./src/attribution.ts",
     "./status": "./src/status.ts"
   }
 }

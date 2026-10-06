@@ -1,0 +1,11 @@
+# Provider API keys instead of plan sign-ins: the org's keys pay, and each person needs a router
+# key of their own (the fixed development keys, until router identity is built).
+#   docker compose -f compose.yaml -f compose.api.yaml up --build
+services:
+  proxy:
+    command: ["litellm", "--config", "config.dev.yaml", "--port", "4000"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MUSE_API_KEY: ${MUSE_API_KEY:-}
+      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}

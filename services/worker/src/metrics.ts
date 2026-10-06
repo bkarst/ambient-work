@@ -47,6 +47,8 @@ export const metrics = {
   summaries: counter("ambient_summarizer_requests_total", "Requests to the summarizer model, by outcome."),
   summarySeconds: counter("ambient_summarizer_request_seconds_total", "Time spent waiting for the summarizer model."),
   summaryTokens: counter("ambient_summarizer_tokens_total", "Tokens the summarizer used."),
+  segmentations: counter("ambient_segmenter_requests_total", "Requests asking the model whether a prompt continues the current task, by outcome."),
+  segmentationSeconds: counter("ambient_segmenter_request_seconds_total", "Time spent waiting for the segmenter model."),
   summaryCost: counter("ambient_summarizer_cost_dollars_total", "What the summarizer cost, as the proxy priced it."),
   retention: counter("ambient_retention_removed_total", "What the retention sweep removed, by kind."),
   streamLength: gauge("ambient_stream_length", "Call records on the stream, processed or not."),

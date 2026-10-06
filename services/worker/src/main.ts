@@ -1,6 +1,6 @@
 // The worker process: wires the settings to the consumer and its three background jobs
 // (summaries, retention, metrics) and stops them together.
-import { createDb } from "@ambient/db";
+import { createDb, org } from "@ambient/db";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";
@@ -27,8 +27,8 @@ function every(ms: number, name: string, job: () => Promise<unknown>, immediatel
 }
 
 if (!drain) {
-  const { summarizer } = config;
-  if (summarizer) every(15_000, "summarizer", () => sweepSummaries(db, summarizer));
+  const { model } = config;
+  if (model) every(15_000, "summarizer", () => sweepSummaries(db, model));
 
   // Every step of retention deletes what is already past its date, so several workers doing it at once is harmless.
   every(60 * 60_000, "retention", async () => {
@@ -51,9 +51,22 @@ if (!drain) {
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => abort.abort());
 
-console.log(`[worker] consuming ${config.stream}; summarizer ${config.summarizer ? "on" : "off (first-prompt titles)"}; payloads ${storage.vault ? "stored" : "not stored"}`);
+// A fresh deployment has no org until someone finishes the first-run steps in the dashboard.
+// Nothing is consumed before then, so the call records that arrive meanwhile wait on the stream
+// instead of failing and being parked.
+if (!drain) {
+  for (let told = false; !abort.signal.aborted && (await db.$count(org)) === 0; told = true) {
+    if (!told) console.log("[worker] waiting for the first-run setup in the dashboard; call records are kept until then");
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+}
+
+console.log(
+  `[worker] consuming ${config.stream}; summarizer ${config.model ? "on" : "off (first-prompt titles)"}; segmentation by ${config.model?.model ? "prompt meaning" : "branch and timing"}; payloads ${storage.vault ? "stored" : "not stored"}`,
+);
 const stats = await runConsumer(db, redis, {
-  stream: config.stream, signal: abort.signal, drain, storage, systemUserId: config.systemUserId, keepStaged: config.keepStaged,
+  stream: config.stream, signal: abort.signal, drain, storage, systemUserId: config.systemUserId, enrollmentUserId: config.enrollmentUserId, keepStaged: config.keepStaged,
+  model: config.model,
 });
 console.log("[worker] stopped", stats);
 for (const stop of stops) stop();

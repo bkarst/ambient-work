@@ -1,5 +1,7 @@
 # A stand-in model provider, so the stack runs end to end with no provider key and nothing billed:
 #   docker compose -f compose.yaml -f compose.stub.yaml up --build
+# It also loads the development seed (the Acme org and three people), which the fixed development
+# keys and deploy/smoke.sh expect, so the first-run steps in the dashboard are already done.
 services:
   stub:
     build:
@@ -9,7 +11,11 @@ services:
     environment:
       STUB_HOST: 0.0.0.0
 
+  migrate:
+    command: ["sh", "-c", "pnpm db:migrate && pnpm db:seed"]
+
   proxy:
+    command: ["litellm", "--config", "config.dev.yaml", "--port", "4000"]
     environment:
       ANTHROPIC_API_KEY: stub
       ANTHROPIC_API_BASE: http://stub:4010

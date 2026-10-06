@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickAdapter } from "../src/adapters";
+import { outerDir, pickAdapter } from "../src/adapters";
 import { callRecordSchema, type CallRecord } from "../src/record";
 import { flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
 import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
@@ -28,7 +28,7 @@ describe("Claude Code adapter", () => {
 
   it("reads the plan account from metadata.user_id", () => {
     const adapter = pickAdapter(main[0], main[0].payload!.request);
-    expect(adapter.account?.(main[0], main[0].payload!.request)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(adapter.account?.(main[0], main[0].payload!.request)).toMatchObject({ provider: "anthropic", id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(adapter.account?.(main[0], { metadata: { user_id: "user_abc_session_1" } })).toBeNull();
   });
 
@@ -105,6 +105,70 @@ describe("Claude Code adapter", () => {
     expect(adapter.context(adapter.transcript(main[0], main[0].payload!.request))).toEqual({
       cwd: "/Users/dana/src/payments-api", branch: "main",
     });
+  });
+
+  it("reads the environment from a system message among the messages, as 2.1.292 sends it", () => {
+    // Captured from 2.1.292 with server-side threads: the request holds only its new messages, and
+    // the environment is a `system` message (beta mid-conversation-system) that can arrive with any
+    // of them, not with the session's first.
+    const body = {
+      system: [{ type: "text", text: "x-anthropic-billing-header: cc_version=2.1.292" }],
+      thread: { type: "continue", previous_message_id: "msg_01" },
+      messages: [
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] },
+        {
+          role: "system",
+          content: [
+            { type: "text", text: "# Environment\nYou have been invoked in the following environment: \n - Primary working directory: /Users/ben/ambient-work\n - Is a git repository: true\n" },
+            { type: "tool_addition", tools: [{ name: "Read" }] },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "<system-reminder>\ngitStatus: Current branch: main\n</system-reminder>" },
+            { type: "text", text: "now fix the adapter" },
+          ],
+        },
+      ],
+    };
+    const rec = record({ route: "/v1/messages", headers: { "x-claude-code-session-id": "s" } });
+    const adapter = pickAdapter(rec, body);
+    expect(adapter.context(adapter.transcript(rec, body))).toEqual({ cwd: "/Users/ben/ambient-work", branch: "main" });
+  });
+
+  it("keeps the project's directory when the agent moves about inside it", () => {
+    const rec = record({ route: "/v1/messages", headers: { "x-claude-code-session-id": "s" } });
+    const env = (text: string) => ({ role: "system", content: [{ type: "text", text: `# Environment\n - Primary working directory: ${text}\n` }] });
+    const user = { role: "user", content: [{ type: "text", text: "go on" }] };
+    const ctx = (dir: string) => {
+      const body = { system: "", messages: [env(dir), user] };
+      const a = pickAdapter(rec, body);
+      return a.context(a.transcript(rec, body)).cwd;
+    };
+    expect(ctx("/Users/ben/ambient-work/services/worker (was /Users/ben/ambient-work)")).toBe("/Users/ben/ambient-work");
+    expect(ctx("/Users/ben/ambient-work (was /Users/ben/ambient-work/services/worker)")).toBe("/Users/ben/ambient-work");
+    // Two unrelated directories: the earlier one stands.
+    expect(ctx("/tmp/scratch (was /Users/ben/ambient-work)")).toBe("/Users/ben/ambient-work");
+    expect(ctx("/Users/ben/ambient-work/apps/web/src/app/(app)")).toBe("/Users/ben/ambient-work/apps/web/src/app/(app)");
+    expect(outerDir("/a/b", "/a/bc")).toBe("/a/b");
+  });
+
+  it("takes a repository only from git run in the session's own directory", () => {
+    const s = new ClaudeCodeSim({ sessionId: "cccc0000-0000-4000-8000-000000000001", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/w/api" });
+    const remote = (url: string) => `origin\t${url} (fetch)\norigin\t${url} (push)`;
+    s.prompt("Compare our remotes.")
+      .agent("", [bash("cd /tmp/runner-images && git remote -v", remote("git@github.com:actions/runner-images.git"))])
+      .agent("", [bash("git -C ../other remote -v", remote("https://github.com/acme/other.git"))])
+      .agent("", [bash("grep -rn github.com test/", "test/fixtures.ts:3: const url = 'git@github.com:acme/fixture.git'")])
+      .agent("", [bash("git remote -v", remote("git@github.com:acme/payments-api.git"))])
+      .agent("Done.");
+    const last = s.records.at(-1)!;
+    const all = pickAdapter(last, last.payload!.request).transcript(last, last.payload!.request).messages;
+    const results = all.filter((m) => m.parts.some((p) => p.type === "tool_result"));
+    expect(results).toHaveLength(4);
+    // Elsewhere, elsewhere, a URL in a file's text, and finally git itself.
+    expect(results.map((m) => extractSignals(all, [m], rules).repo)).toEqual([null, null, null, "acme/payments-api"]);
   });
 
   it("extracts signals from the whole scripted session", () => {

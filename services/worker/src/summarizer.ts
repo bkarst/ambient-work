@@ -5,7 +5,8 @@
 import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambient/db";
 import { and, asc, desc, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { SummarizerConfig } from "./config";
+import type { ModelConfig } from "./config";
+import { chatCompletion } from "./model";
 import { metrics } from "./metrics";
 import { redact, redactDeep } from "./redact";
 import { notifyTask } from "./tasks";
@@ -20,7 +21,7 @@ export type SummaryOutput = z.infer<typeof summarySchema>;
 const SYSTEM = `You maintain the title and description of a task card that tracks work a developer is doing with a coding agent.
 Reply with one JSON object and nothing else:
 {"title": string, "description": string, "keywords": string[]}
-- title: an imperative verb phrase of at most 80 characters, such as "Fix flaky login test".
+- title: what the work is, as an imperative verb phrase of about 5 words and never more than 8, such as "Fix flaky login test" or "Move dashboard to port 4100". Never quote or paraphrase the prompt itself.
 - description: the goal, the approach and the current state, in at most 3 sentences and 400 characters.
 - keywords: up to 8 short terms that identify the work.
 Describe only what the digest supports. Keep the current title when it still fits.`;
@@ -70,36 +71,10 @@ export async function buildDigest(db: Db, taskId: string): Promise<{ digest: str
   return { digest: redact(lines.join("\n")), orgId: t.orgId, teamId: t.teamId };
 }
 
-async function complete(cfg: SummarizerConfig, model: string, digest: string) {
-  const effort = cfg.reasoningEffort ?? "none";
-  const res = await (cfg.fetch ?? fetch)(`${cfg.proxyUrl.replace(/\/$/, "")}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({
-      model,
-      max_tokens: 400,
-      // The proxy drops the parameter for models that have no such setting.
-      ...(effort ? { reasoning_effort: effort, drop_params: true } : {}),
-      messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: digest },
-      ],
-      metadata: { tags: ["ambient-work:overhead", "ambient-work:summarizer"] },
-    }),
-  });
-  if (!res.ok) throw new Error(`summarizer HTTP ${res.status}`);
-  const body = (await res.json()) as {
-    choices?: { finish_reason?: string; message?: { content?: string } }[];
-    usage?: { total_tokens?: number };
-  };
-  const text = body.choices?.[0]?.message?.content ?? "";
-  const json = /\{[\s\S]*\}/.exec(text)?.[0];
-  return {
-    parsed: summarySchema.safeParse(json ? safeJson(json) : null),
-    truncated: body.choices?.[0]?.finish_reason === "length",
-    tokens: body.usage?.total_tokens ?? 0,
-    cost: Number(res.headers.get("x-litellm-response-cost") ?? 0) || 0,
-  };
+async function complete(cfg: ModelConfig, model: string, digest: string) {
+  const reply = await chatCompletion(cfg, { model, system: SYSTEM, user: digest, maxTokens: 400, purpose: "summarizer" });
+  const json = /\{[\s\S]*\}/.exec(reply.text)?.[0];
+  return { ...reply, parsed: summarySchema.safeParse(json ? safeJson(json) : null) };
 }
 
 function safeJson(text: string): unknown {
@@ -111,7 +86,7 @@ function safeJson(text: string): unknown {
 }
 
 /** Summarizes one task. Invalid output is retried once, then the previous summary stays. */
-export async function summarizeTask(db: Db, cfg: SummarizerConfig, taskId: string): Promise<SummaryOutput | null> {
+export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): Promise<SummaryOutput | null> {
   const built = await buildDigest(db, taskId);
   if (!built) return null;
   const [o] = await db.select({ model: org.summarizerModel }).from(org).where(eq(org.id, built.orgId));
@@ -181,7 +156,7 @@ export async function summarizeTask(db: Db, cfg: SummarizerConfig, taskId: strin
 const CLAIM_MS = 5 * 60_000;
 
 /** Summarizes every task whose debounce has elapsed. Run on a short interval by the worker. */
-export async function sweepSummaries(db: Db, cfg: SummarizerConfig, now = new Date(), limit = 20): Promise<number> {
+export async function sweepSummaries(db: Db, cfg: ModelConfig, now = new Date(), limit = 20): Promise<number> {
   const due = await db
     .select({ id: task.id })
     .from(task)

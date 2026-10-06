@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose -f compose.yaml -f compose.stub.yaml)
 proxy="http://127.0.0.1:${PROXY_PORT:-4000}"
-web="http://127.0.0.1:${WEB_PORT:-3000}"
+web="http://127.0.0.1:${WEB_PORT:-4100}"
 
 wait_for() {
   for _ in $(seq 1 120); do curl -fsS -o /dev/null "$1" && return 0; sleep 2; done

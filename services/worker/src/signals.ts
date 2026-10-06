@@ -95,6 +95,21 @@ const PUSHED_REF = /^(?!\s*!).*\s->\s+(\S+)/m;
 const PUSH_REFUSED = /^\s*! \[|^(?:error|fatal): /m;
 const MERGED = /\bmerged\b/i;
 
+/** Whether a command line works somewhere other than the directory it started in. */
+export function leavesDirectory(command: string): boolean {
+  return /(?:^|&&|;|\|)\s*(?:cd|pushd)\s/.test(command) || /\bgit\s+-C\s/.test(command) || /\(\s*cd\s/.test(command);
+}
+
+/**
+ * Whether a repository URL in the command's output names the session's own project. Only git's
+ * output does: a URL in anything else (a grep over a test file, a page fetched) is just text, and
+ * a remote listed from some other checkout (`cd ../x && git remote -v`, `git -C /tmp/y …`) says
+ * nothing about this session's project.
+ */
+export function namesOwnRepository(command: string): boolean {
+  return /(?:^|&&|;|\|)\s*(?:git|gh)\s/.test(command) && !leavesDirectory(command);
+}
+
 /**
  * @param all every message in the request, to find the tool call a result answers
  * @param fresh the messages not seen in an earlier call of this conversation
@@ -141,8 +156,10 @@ export function extractSignals(all: Msg[], fresh: Msg[], rules: CommandRules): E
       if (!facts.readOnly) out.hasWork = true;
       // Files written from the shell are edits too, and come before any test run in the same line.
       if (facts.writes.length && ok !== false) add(call.id, "edit", true, { files: [...new Set(facts.writes)], tool: "shell" });
-      const repo = REPO.exec(result.output)?.[1];
-      if (repo) out.repo = repo;
+      if (namesOwnRepository(command)) {
+        const repo = REPO.exec(result.output)?.[1];
+        if (repo) out.repo = repo;
+      }
       const cmd = command.length > 300 ? `${command.slice(0, 300)}…` : command;
 
       if (facts.test) {

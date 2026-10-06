@@ -7,13 +7,16 @@ const NAV = [
   { href: "/", label: "Home" },
   { href: "/board", label: "Board" },
   { href: "/planning", label: "Planning" },
+  { href: "/setup", label: "Setup" },
 ];
 
-export function Nav() {
+/** @param settings whether the viewer administers anything; Settings is not shown otherwise */
+export function Nav({ settings = false }: { settings?: boolean }) {
   const pathname = usePathname();
+  const items = settings ? [...NAV, { href: "/settings", label: "Settings" }] : NAV;
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
-      {NAV.map((item) => {
+      {items.map((item) => {
         const current = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
         return (
           <Link

@@ -25,8 +25,10 @@ export type OrgRole = "owner" | "admin" | "viewer";
 export type TeamRole = "admin" | "member" | "viewer";
 export type PromptVisibility = "summaries" | "owner" | "team";
 export type CostState = "estimated" | "reconciled" | "final";
+/** Whose account a harness is signed in to on a plan: Anthropic's for Claude Code, OpenAI's for Codex. */
+export type AccountProvider = "anthropic" | "openai";
 /** Calls the product makes itself; their cost is overhead, kept apart from task cost. */
-export type OverheadKind = "summarizer" | "planning" | "other";
+export type OverheadKind = "summarizer" | "segmenter" | "planning" | "other";
 export type SignalKind = "test_run" | "edit" | "commit" | "push" | "pr_opened" | "pr_merged" | "deploy";
 export type SignalSource = "transcript" | "hook" | "otel" | "github";
 export type LinkMethod = "key" | "branch" | "mcp" | "suggestion" | "auto";
@@ -179,6 +181,26 @@ export const user = pgTable(
   ],
 );
 
+/**
+ * Which person a provider account belongs to. A plan user on the org's enrollment token has no key
+ * of their own; the account their harness reports on every call is what identifies them. The
+ * harness asserts it and nothing verifies it, so it decides attribution and never access.
+ */
+export const providerAccount = pgTable(
+  "provider_account",
+  {
+    id: id(),
+    orgId: uuid("org_id").notNull().references(() => org.id),
+    userId: uuid("user_id").notNull().references(() => user.id),
+    provider: text("provider").$type<AccountProvider>().notNull(),
+    accountId: text("account_id").notNull(),
+    /** Who said so: the person's own install command, or an admin from the Unattributed queue. */
+    source: text("source").$type<"installer" | "admin">().notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("provider_account_id").on(t.orgId, t.provider, t.accountId), index("provider_account_user").on(t.userId)],
+);
+
 export const membership = pgTable(
   "membership",
   {
@@ -190,18 +212,27 @@ export const membership = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.teamId] })],
 );
 
-/** Service-account and CI keys only; people authenticate with identity tokens. */
-export const apiKey = pgTable("api_key", {
-  id: id(),
-  orgId: uuid("org_id").notNull().references(() => org.id),
-  userId: uuid("user_id").references(() => user.id),
-  teamId: uuid("team_id").notNull().references(() => team.id),
-  litellmKeyAlias: text("litellm_key_alias").notNull(),
-  harnessLabel: text("harness_label"),
-  lastUsedAt: ts("last_used_at"),
-  revokedAt: ts("revoked_at"),
-  createdAt: ts("created_at").notNull().defaultNow(),
-});
+/**
+ * Keys that stand for a person or a service account: service-account and CI keys, a plan user's
+ * key, and keys an admin mapped from the Unattributed queue. The raw key is never stored.
+ */
+export const apiKey = pgTable(
+  "api_key",
+  {
+    id: id(),
+    orgId: uuid("org_id").notNull().references(() => org.id),
+    userId: uuid("user_id").references(() => user.id),
+    teamId: uuid("team_id").notNull().references(() => team.id),
+    litellmKeyAlias: text("litellm_key_alias").notNull(),
+    /** LiteLLM's hash of the key, as call records carry it. Traffic on a key with no LiteLLM user resolves through this. */
+    keyHash: text("key_hash"),
+    harnessLabel: text("harness_label"),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("api_key_hash").on(t.orgId, t.keyHash)],
+);
 
 export const session = pgTable(
   "session",
@@ -269,6 +300,9 @@ export const task = pgTable(
     estimatedCost: money("estimated_cost").notNull().default(0),
     reconciledCost: money("reconciled_cost"),
     costState: text("cost_state").$type<CostState>().notNull().default("estimated"),
+    /** Rolled up from the task's turns and calls, with the tokens above. */
+    prompts: integer("prompts").notNull().default(0),
+    toolCalls: integer("tool_calls").notNull().default(0),
     visibility: text("visibility").$type<"team" | "private">().notNull().default("team"),
     summaryDueAt: ts("summary_due_at"),
     lastSummarizedAt: ts("last_summarized_at"),
@@ -320,6 +354,11 @@ export const call = pgTable(
     parentAgentId: text("parent_agent_id"),
     billingContainerId: uuid("billing_container_id").references(() => billingContainer.id),
     keyHash: text("key_hash"),
+    /** The LiteLLM user the key resolved to, as received: what an admin maps when the call has no person. */
+    litellmUserId: text("litellm_user_id"),
+    /** The provider account the harness reported, on plan traffic. */
+    accountProvider: text("account_provider").$type<AccountProvider>(),
+    providerAccountId: text("provider_account_id"),
     model: text("model"),
     provider: text("provider"),
     inputTokens: tokens("input_tokens"),
@@ -330,6 +369,8 @@ export const call = pgTable(
     reconciledCost: money("reconciled_cost"),
     costState: text("cost_state").$type<CostState>().notNull().default("estimated"),
     latencyMs: integer("latency_ms"),
+    /** Tool results the call's new messages carried: one per tool the agent ran since its last call. */
+    toolCalls: integer("tool_calls").notNull().default(0),
     status: text("status").$type<"success" | "failure">().notNull(),
     auxiliary: boolean("auxiliary").notNull().default(false),
     /** Null for routed harness traffic. */

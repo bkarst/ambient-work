@@ -8,6 +8,7 @@ import {
   taskContributor,
   taskEvent,
   team,
+  turn,
   TASK_CHANNEL,
   type TaskEventSource,
   type TaskNotification,
@@ -76,10 +77,11 @@ export async function refreshStatus(
 export async function rollupTask(tx: Tx, taskId: string, at: Date): Promise<void> {
   await tx.execute(sql`
     update ${task} set
-      (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost) = (
+      (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost, tool_calls) = (
         select coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cache_read_tokens), 0),
-               coalesce(sum(cache_write_tokens), 0), coalesce(sum(estimated_cost), 0)
+               coalesce(sum(cache_write_tokens), 0), coalesce(sum(estimated_cost), 0), coalesce(sum(tool_calls), 0)
         from ${call} where task_id = ${taskId}),
+      prompts = (select count(*) from ${turn} where task_id = ${taskId}),
       harnesses = (
         select coalesce(jsonb_agg(distinct s.harness), '[]'::jsonb)
         from ${call} c join ${session} s on s.id = c.session_id where c.task_id = ${taskId}),

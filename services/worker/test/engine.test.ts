@@ -1,6 +1,6 @@
 // Replay layer (spec § Testing strategy): scripted Claude Code, Codex and OpenCode traffic must produce the
 // expected sessions, turns, signals and tasks end to end. Runs against a local Postgres database.
-import { call, session, signal, task, taskContributor, taskLink, turn, user } from "@ambient/db";
+import { call, session, signal, task, taskContributor, taskLink, team, teamRepo, turn, user } from "@ambient/db";
 import { asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processCall } from "../src/engine";
@@ -47,6 +47,10 @@ describe("auto-tracked task (scenario 1)", () => {
     expect(calls.filter((c) => c.agentId === "agent-a1")).toHaveLength(2);
     expect(t.estimatedCost).toBeCloseTo(records.reduce((sum, r) => sum + r.cost, 0), 8);
     expect(t.inputTokens).toBe(records.reduce((sum, r) => sum + r.input_tokens, 0));
+    // Two prompts; nine tools run by the main agent and one by its subagent, each counted once.
+    expect(t.prompts).toBe(2);
+    expect(t.toolCalls).toBe(10);
+    expect(calls.reduce((sum, c) => sum + c.toolCalls, 0)).toBe(10);
 
     const [dana] = await db.select().from(user).where(eq(user.email, "dana@acme.test"));
     expect(t.ownerId).toBe(dana.id);
@@ -207,6 +211,72 @@ describe("segmentation", () => {
     expect(tasks.map((t) => t.title)).toEqual(["Rename the cart helper.", "Add a currency switcher to the header."]);
     expect(await db.$count(turn, eq(turn.taskId, tasks[0].id))).toBe(2);
     expect(tasks[0].estimatedCost + tasks[1].estimatedCost).toBeCloseTo(s.records.reduce((n, r) => n + r.cost, 0), 8);
+  });
+
+  /** A stand-in for the segmenter model: answers from a table, and records what it was asked. */
+  const judge = (answers: Record<string, boolean>) => {
+    const asked: string[] = [];
+    const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const prompt = /New prompt: (.*)$/m.exec(body.messages[1].content)![1];
+      asked.push(prompt);
+      if (!(prompt in answers)) throw new Error(`unexpected question: ${prompt}`);
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ same_task: answers[prompt] }) } }] }), { status: 200 });
+    };
+    return { asked, cfg: { proxyUrl: "http://proxy.test", apiKey: "sk-test", model: "judge", fetch: fetch as typeof globalThis.fetch } };
+  };
+
+  it("lets the prompt's meaning decide, not the gap: an unrelated prompt minutes later opens a new task", async () => {
+    const s = sim();
+    s.prompt("Rename the cart helper.").agent("", [edit("src/cart/total.ts")]).agent("Renamed.")
+      .wait(5 * 60).prompt("Add a currency switcher to the header, next to the account menu.").agent("", [edit("src/Header.tsx")]).agent("Added.")
+      .wait(5 * 60).prompt("Now its tests.").agent("", [edit("src/Header.test.tsx")]).agent("Done.");
+    const j = judge({ "Add a currency switcher to the header, next to the account menu.": false });
+    await replay(db, s.records, new Date(), { model: j.cfg });
+    const tasks = await db.select().from(task).where(eq(task.origin, "auto")).orderBy(asc(task.createdAt));
+    expect(tasks.map((t) => t.title)).toEqual(["Rename the cart helper.", "Add a currency switcher to the header, next to the account menu."]);
+    // The short follow-up continued the new task without a question to the model.
+    expect(j.asked).toEqual(["Add a currency switcher to the header, next to the account menu."]);
+    expect(await db.$count(turn, eq(turn.taskId, tasks[1].id))).toBe(2);
+  });
+
+  it("keeps a related prompt on the task however long the gap, and falls back to the old rules when the model fails", async () => {
+    const s = sim();
+    s.prompt("Rename the cart helper.").agent("", [edit("src/cart/total.ts")]).agent("Renamed.")
+      .wait(3 * 60 * 60).prompt("The cart helper rename broke the checkout page, please fix it.").agent("", [edit("src/checkout.tsx")]).agent("Fixed.")
+      .wait(3 * 60 * 60).prompt("Add a currency switcher to the header, next to the account menu.").agent("", [edit("src/Header.tsx")]).agent("Added.");
+    const j = judge({ "The cart helper rename broke the checkout page, please fix it.": true });
+    await replay(db, s.records, new Date(), { model: j.cfg });
+    const tasks = await db.select().from(task).where(eq(task.origin, "auto")).orderBy(asc(task.createdAt));
+    // The third prompt made the stand-in throw; with no verdict the 30-minute rule applied and opened a task.
+    expect(tasks.map((t) => t.title)).toEqual(["Rename the cart helper.", "Add a currency switcher to the header, next to the account menu."]);
+    expect(await db.$count(turn, eq(turn.taskId, tasks[0].id))).toBe(2);
+  });
+});
+
+describe("project boards", () => {
+  const remote = "origin\tgit@github.com:acme/pay-tools.git (fetch)\norigin\tgit@github.com:acme/pay-tools.git (push)";
+
+  it("opens a board for a project nobody mapped, and keeps it when the repository's full name turns up", async () => {
+    const a = new ClaudeCodeSim({ sessionId: "dddd0000-0000-4000-8000-000000000001", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/Users/dana/src/pay-tools" });
+    a.prompt("Add a retry helper.").agent("", [edit("src/retry.ts")]).agent("Added.");
+    await replay(db, a.records);
+    // Payments has PAY, so pay-tools cannot take it: the initials are next.
+    const [board] = await db.select().from(team).where(eq(team.name, "pay-tools"));
+    expect(board.keyPrefix).toBe("PT");
+    expect(await db.select().from(teamRepo).where(eq(teamRepo.teamId, board.id))).toMatchObject([{ repo: "pay-tools" }]);
+
+    // A later session there learns the remote; the board is the same and the mapping takes the full name.
+    const b = new ClaudeCodeSim({ sessionId: "dddd0000-0000-4000-8000-000000000002", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/Users/dana/src/pay-tools" });
+    b.prompt("Document it.").agent("", [bash("git remote -v", remote), edit("README.md")]).agent("Done.")
+      .wait(60 * 60).prompt("Add a timeout option to the retry helper.").agent("", [edit("src/retry.ts")]).agent("Done.");
+    await replay(db, b.records);
+    const tasks = await db.select().from(task).where(eq(task.origin, "auto"));
+    expect(tasks).toHaveLength(3);
+    expect(tasks.every((t) => t.teamId === board.id)).toBe(true);
+    expect(tasks.map((t) => t.key).sort()).toEqual(["PT-1", "PT-2", "PT-3"]);
+    expect(await db.select().from(teamRepo).where(eq(teamRepo.teamId, board.id))).toMatchObject([{ repo: "acme/pay-tools" }]);
+    expect(await db.$count(team)).toBe(3);
   });
 });
 

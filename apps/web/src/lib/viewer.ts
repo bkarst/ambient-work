@@ -88,6 +88,16 @@ export function isTeamAdmin(v: Viewer, teamId: string): boolean {
   return isOrgAdmin(v) || teamRole(v, teamId) === "admin";
 }
 
+/** The teams whose settings the viewer may change: all of them for an org admin, else the ones they administer. */
+export function adminTeams(v: Viewer): ViewerTeam[] {
+  return v.teams.filter((t) => isTeamAdmin(v, t.id));
+}
+
+/** Settings appear for team and org admins only. */
+export function seesSettings(v: Viewer): boolean {
+  return adminTeams(v).length > 0 || isOrgAdmin(v);
+}
+
 /** Members plan and edit tasks; viewers are read-only. */
 export function canEditIn(v: Viewer, teamId: string): boolean {
   return isTeamAdmin(v, teamId) || teamRole(v, teamId) === "member";

@@ -14,7 +14,7 @@ pnpm install
 pnpm db:migrate && pnpm db:seed
 
 pnpm dev:worker                      # terminal 1
-pnpm dev:web                         # terminal 2 → http://localhost:3000
+pnpm dev:web                         # terminal 2 → http://localhost:4100
 pnpm replay --pace 300               # terminal 3: scripted agent sessions; watch the board move
 ```
 
@@ -94,25 +94,49 @@ opencode run -m meta/muse-spark-1.3-contributor "Fix the failing test and commit
 ## Run it as a service
 
 `compose.yaml` runs the whole product on one host: the proxy, the worker, the dashboard, and the
-Postgres 15, Redis 7 and S3-compatible storage (MinIO) they need. Put three values in `.env` first:
+Postgres 15, Redis 7 and S3-compatible storage (SeaweedFS) they need. Nothing has to be set first:
 
 ```sh
-AMBIENT_PAYLOAD_MASTER_KEY=…   # openssl rand -base64 32; losing it loses the stored payloads
-MINIO_ROOT_PASSWORD=…          # at least 8 characters
-LITELLM_MASTER_KEY=sk-…        # of your choosing
+docker compose up --build        # then open http://localhost:4100 and create the org
 ```
 
+The first start generates every secret into a volume. Back up the payload master key, without
+which stored payloads cannot be read:
+
 ```sh
-docker compose -f compose.yaml -f compose.stub.yaml up --build   # a stub provider; nothing is billed
-deploy/smoke.sh                                                  # sends a call through and checks it was tracked
-docker compose up --build                                        # real providers, keys from .env
+docker compose run --rm init-secrets python -m tools.init_secrets --show
+```
+
+By default the proxy forwards each person's own Claude or ChatGPT plan sign-in. Two variants:
+
+```sh
+docker compose -f compose.yaml -f compose.api.yaml up --build    # provider API keys from .env instead
+docker compose -f compose.yaml -f compose.stub.yaml up --build   # a stub provider and the dev seed; nothing is billed
+deploy/smoke.sh                                                  # with the stub: sends a call through and checks it was tracked
 docker compose --profile monitoring up                           # adds Prometheus on :9090 with the alert rules
 ```
 
-It is not a production deployment yet. Identity is still the development stub (the `sk-dev-…` keys
-on the proxy, "viewing as" on the dashboard, the seeded Acme org), so every published port is bound
-to the machine itself, and the dashboard runs `next dev` because a production build has no way to
-sign in.
+It is not a production deployment yet. Sign-in is not built, so the dashboard runs `next dev` with
+"viewing as", and whoever opens it first becomes the org's owner. Every published port is therefore
+bound to the machine itself.
+
+## Connect a machine
+
+Once the org exists, the dashboard's Setup page shows one line to run on each developer's machine:
+
+```sh
+curl -fsSL http://localhost:4100/install | sh -s -- --token <enrollment token>
+```
+
+It fetches `installer/connect.py` (plain Python 3, no dependencies), which finds Claude Code and
+Codex, points them at the router, and registers the account each is signed in to, so that person's
+work shows up under their name with nothing for an admin to do. Plan sign-ins stay as they are and
+keep paying. It reads an account ID and an email, never a password, key or token; it backs up the
+two files it changes; and `python3 connect.py disconnect` undoes it. `--dry-run` shows what it
+would do, and `--wait 120` has it confirm that the router received a first request.
+
+In development the enrollment token is `sk-dev-enroll` and the proxy has to run in subscription mode
+(`MODE=subscription router/dev-proxy.sh`).
 
 ### Metrics
 

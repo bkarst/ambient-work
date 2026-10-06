@@ -89,5 +89,19 @@ export function unattributed(): CallRecord[] {
   return s.records;
 }
 
-export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, unattributed };
+/**
+ * A plan user on the org's enrollment token, whom nobody has added: the calls report a provider
+ * account and no person. They wait in the Unattributed queue until the install command, or an
+ * admin, says whose the account is.
+ */
+export function planUser(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-6666-4c0a-9d6e-000000000006", litellmUserId: "ambient-work-enrollment", litellmTeamId: null, cwd: "/Users/bo/src/ledger" });
+  s.prompt("Add a currency field to the ledger export.")
+    .agent("", [bash("git remote -v", "origin\tgit@github.com:acme/ledger.git (fetch)\norigin\tgit@github.com:acme/ledger.git (push)"), edit("export.py")])
+    .agent("", [bash("pytest -q", "41 passed in 2.10s")])
+    .agent("Added the field and its test.");
+  return s.records;
+}
+
+export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, unattributed, planUser };
 export type ScenarioName = keyof typeof SCENARIOS;

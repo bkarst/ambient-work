@@ -2,8 +2,10 @@
 // task segmentation, status and cost rollup (spec § Capture pipeline, § Task detection, § Status model).
 // One transaction per call, serialized per session, idempotent on LiteLLM's call id.
 import {
+  apiKey,
   call,
   org,
+  providerAccount,
   session,
   signal,
   task,
@@ -18,12 +20,13 @@ import {
   type Tx,
 } from "@ambient/db";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { pickAdapter, type HarnessAdapter, type SessionRef } from "./adapters";
-import { DEFAULT_SYSTEM_USER_ID } from "./config";
+import { outerDir, pickAdapter, type HarnessAdapter, type ProviderAccount, type SessionRef } from "./adapters";
+import { DEFAULT_ENROLLMENT_USER_ID, DEFAULT_SYSTEM_USER_ID, type ModelConfig } from "./config";
 import { deltaPayload, wholePayload, type StoredPayload } from "./payload-delta";
 import type { PayloadVault } from "./payload-vault";
 import type { CallRecord, Payload } from "./record";
 import { redact, redactDeep } from "./redact";
+import { sameTaskHint, type SameTaskHint } from "./same-task";
 import { assignTask } from "./segmentation";
 import { extractSignals, type Extraction } from "./signals";
 import { notifyTask, refreshStatus, rollupTask } from "./tasks";
@@ -33,13 +36,17 @@ import { advance, newTurnPrompt, type Advance } from "./turns";
 const SUMMARY_DEBOUNCE_MS = 60 * 1000;
 const SUMMARY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 const PROMPT_LIMIT = 8000;
-const OVERHEAD_KINDS: readonly string[] = ["summarizer", "planning"] satisfies OverheadKind[];
+const OVERHEAD_KINDS: readonly string[] = ["summarizer", "segmenter", "planning"] satisfies OverheadKind[];
 
 export interface ProcessDeps {
   /** Where durable payloads go. Without one, bodies are parsed and discarded. */
   payloads?: PayloadVault | null;
   /** LiteLLM user id of the product's own key. Only its calls can be overhead. */
   systemUserId?: string;
+  /** LiteLLM user id of the org's enrollment token. Calls under it are identified by provider account. */
+  enrollmentUserId?: string;
+  /** The product's own model access: lets it say whether a prompt continues the current task (same-task.ts). Without it, branch and timing decide. */
+  model?: ModelConfig | null;
 }
 
 export interface ProcessResult {
@@ -64,7 +71,12 @@ export interface ProcessResult {
 
 type SessionRow = typeof session.$inferSelect;
 type TaskRow = typeof task.$inferSelect;
-type Identity = Awaited<ReturnType<typeof resolveIdentity>>;
+/** Whose call it is, as far as the key and what an admin has mapped can say. A call can have a team and no person, or neither. */
+interface Identity {
+  orgId: string;
+  userId: string | null;
+  teamId: string | null;
+}
 type Position = HighWater[string];
 
 /** Everything the steps of one call share. Built once the call is known to belong to a session. */
@@ -86,6 +98,8 @@ interface CallContext {
   /** "main", or the subagent's id: each has a conversation of its own. */
   agentKey: string;
   moved: Advance;
+  /** Formed before the transaction: whether the prompt this call may open continues the current task. */
+  hint: SameTaskHint | null;
 }
 
 /**
@@ -98,25 +112,45 @@ function overheadKind(record: CallRecord, systemUserId: string): OverheadKind | 
   return OVERHEAD_KINDS.includes(record.overhead) ? (record.overhead as OverheadKind) : "other";
 }
 
-async function resolveIdentity(tx: Tx, record: CallRecord) {
+async function resolveIdentity(tx: Tx, record: CallRecord): Promise<Identity> {
   const [u] = record.litellm_user_id
     ? await tx.select().from(user).where(eq(user.litellmUserId, record.litellm_user_id)).limit(1)
     : [];
   const [t] = record.litellm_team_id
     ? await tx.select().from(team).where(eq(team.litellmTeamId, record.litellm_team_id)).limit(1)
     : [];
-  let orgId = u?.orgId ?? t?.orgId;
+  // A key with no LiteLLM user behind it, which an admin has mapped to a person or a service account.
+  const [k] =
+    !u && record.key_hash
+      ? await tx.select().from(apiKey).where(and(eq(apiKey.keyHash, record.key_hash), isNull(apiKey.revokedAt))).limit(1)
+      : [];
+  let orgId = u?.orgId ?? t?.orgId ?? k?.orgId;
   if (!orgId) {
     // Self-hosted deployments have one org; unknown keys still land in it, unattributed.
     const [o] = await tx.select({ id: org.id }).from(org).orderBy(org.createdAt).limit(1);
     if (!o) throw new Error("no org exists; run the seed or create one before routing traffic");
     orgId = o.id;
   }
-  return { orgId, userId: u?.id ?? null, teamId: t?.id ?? u?.defaultTeamId ?? null };
+  return { orgId, userId: u?.id ?? k?.userId ?? null, teamId: t?.id ?? u?.defaultTeamId ?? k?.teamId ?? null };
+}
+
+/**
+ * A plan user on the org's enrollment token has no key of their own. Who they are comes from the
+ * provider account their harness reports, once that account has been tied to a person.
+ */
+async function identifyByAccount(tx: Tx, who: Identity, account: ProviderAccount): Promise<void> {
+  const [bound] = await tx
+    .select({ userId: user.id, defaultTeamId: user.defaultTeamId })
+    .from(providerAccount)
+    .innerJoin(user, eq(user.id, providerAccount.userId))
+    .where(and(eq(providerAccount.orgId, who.orgId), eq(providerAccount.provider, account.provider), eq(providerAccount.accountId, account.id), isNull(user.disabledAt)));
+  if (!bound) return;
+  who.userId = bound.userId;
+  if (!who.teamId) who.teamId = bound.defaultTeamId;
 }
 
 /** Records the call with its tokens and cost. Returns null when it was already recorded. */
-async function insertCall(tx: Tx, record: CallRecord, who: Identity, overhead: OverheadKind | null, at: Date, startedAt: Date): Promise<string | null> {
+async function insertCall(tx: Tx, record: CallRecord, who: Identity, account: ProviderAccount | null, overhead: OverheadKind | null, at: Date, startedAt: Date): Promise<string | null> {
   const [inserted] = await tx
     .insert(call)
     .values({
@@ -125,6 +159,9 @@ async function insertCall(tx: Tx, record: CallRecord, who: Identity, overhead: O
       userId: who.userId,
       teamId: who.teamId,
       keyHash: record.key_hash,
+      litellmUserId: record.litellm_user_id,
+      accountProvider: account?.provider,
+      providerAccountId: account?.id,
       model: record.model,
       provider: record.provider,
       inputTokens: record.input_tokens,
@@ -185,7 +222,8 @@ function planPayload(c: CallContext, vault: PayloadVault | null): { pointer: str
 function readWorkContext(c: CallContext): void {
   if (c.auxiliary) return;
   const ctx = c.adapter.context(c.transcript);
-  if (ctx.cwd) c.s.cwd = ctx.cwd;
+  // The outermost directory seen stands for the session: the others are the agent moving about inside it.
+  if (ctx.cwd) c.s.cwd = c.s.cwd ? outerDir(c.s.cwd, ctx.cwd) : ctx.cwd;
   if (ctx.branch) c.s.branch = ctx.branch;
   c.s.repo ??= c.s.cwd?.split("/").filter(Boolean).pop() ?? null;
 }
@@ -212,7 +250,9 @@ async function newPrompt(c: CallContext): Promise<{ prompt: string | null; exter
 /** Opens a turn for a new prompt and decides which task it belongs to. */
 async function openTurn(c: CallContext, prompt: string, externalTurnId: string | null, pointer: string | null): Promise<void> {
   const { tx, s } = c;
-  const taskId = await assignTask(tx, s, prompt, c.record.headers["x-task-id"], c.at, c.previousCallAt);
+  // The hint holds only if the session is still on the task, and the prompt, it was formed for.
+  const verdict = c.hint && c.hint.prompt === prompt && c.hint.taskId === s.currentTaskId ? c.hint.verdict : null;
+  const taskId = await assignTask(tx, s, prompt, c.record.headers["x-task-id"], c.at, c.previousCallAt, verdict);
   const [t] = await tx
     .insert(turn)
     .values({
@@ -242,7 +282,8 @@ async function recordSignals(c: CallContext, rules: AutoStatusRules): Promise<Ex
   const { tx, s } = c;
   const found = extractSignals(c.transcript.messages, c.moved.fresh, rules);
   if (found.branch) s.branch = found.branch;
-  if (found.repo) s.repo = found.repo;
+  // A session that does not know where it is working cannot tell whose remote it saw.
+  if (found.repo && s.cwd) s.repo = found.repo;
   if (found.signals.length) {
     const branch = s.branch;
     await tx
@@ -264,10 +305,13 @@ async function recordSignals(c: CallContext, rules: AutoStatusRules): Promise<Ex
 /** Ties the call to its session, turn and task, and notes on the turn what the call brought. */
 async function attachCall(c: CallContext, found: Extraction, pointer: string | null): Promise<void> {
   const { tx, s } = c;
+  // Tool results rather than tool calls: a harness that continues a conversation server-side sends
+  // only the result, and the call the agent made lives in the previous response.
+  const toolCalls = c.moved.fresh.reduce((n, m) => n + m.parts.filter((p) => p.type === "tool_result").length, 0);
   await tx
     .update(call)
     .set({
-      sessionId: s.id, turnId: s.currentTurnId, taskId: s.currentTaskId,
+      sessionId: s.id, turnId: s.currentTurnId, taskId: s.currentTaskId, toolCalls,
       agentId: c.ref.agentId, parentAgentId: c.ref.parentAgentId, auxiliary: c.auxiliary, payloadPointer: pointer,
     })
     .where(eq(call.id, c.callId));
@@ -290,7 +334,7 @@ async function updateTask(c: CallContext, current: TaskRow, found: Extraction): 
   if (found.hasWork && current.type === "question") patch.type = "task";
   if (s.branch && !current.branches.includes(s.branch)) patch.branches = [...current.branches, s.branch];
   // A repository name read from git output replaces the directory-name guess.
-  if (s.repo && (!current.repo || (found.repo && current.repo !== found.repo))) patch.repo = s.repo;
+  if (s.repo && (!current.repo || (found.repo && s.repo === found.repo && current.repo !== s.repo))) patch.repo = s.repo;
   if (Object.keys(patch).length) await tx.update(task).set(patch).where(eq(task.id, current.id));
 
   const statusChanged = found.signals.length > 0 && (await refreshStatus(tx, current.id, "rule", { at })) !== null;
@@ -316,30 +360,35 @@ async function saveSession(c: CallContext, position: Position | undefined): Prom
 }
 
 export async function processCall(db: Db, record: CallRecord, payload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
+  const overhead = overheadKind(record, deps.systemUserId ?? DEFAULT_SYSTEM_USER_ID);
+  // Parsing the bodies needs nothing from the database, so it happens before the lock is taken.
+  const adapter = payload && !overhead ? pickAdapter(record, payload.request) : null;
+  const transcript = adapter && payload ? adapter.transcript(record, payload.request) : null;
+  const ref = adapter && payload && transcript ? adapter.session(record, payload.request, transcript) : null;
+  // So does asking the model about the prompt: a slow answer never holds up the session.
+  const hint = adapter && transcript && ref && deps.model ? await sameTaskHint(db, adapter, transcript, ref, deps.model).catch(() => null) : null;
   return db.transaction(async (tx) => {
     const who = await resolveIdentity(tx, record);
-    const overhead = overheadKind(record, deps.systemUserId ?? DEFAULT_SYSTEM_USER_ID);
     const at = new Date(record.ended_at ?? record.started_at);
     const startedAt = new Date(record.started_at);
+    const account = (payload && adapter?.account?.(record, payload.request)) || null;
+    if (!who.userId && account && record.litellm_user_id === (deps.enrollmentUserId ?? DEFAULT_ENROLLMENT_USER_ID)) await identifyByAccount(tx, who, account);
 
     // Cost capture comes first, and for some calls it is all there is.
-    const callId = await insertCall(tx, record, who, overhead, at, startedAt);
+    const callId = await insertCall(tx, record, who, account, overhead, at, startedAt);
     if (!callId) {
       const [first] = await tx.select({ pointer: call.payloadPointer }).from(call).where(and(eq(call.orgId, who.orgId), eq(call.litellmCallId, record.call_id)));
       return { duplicate: true, existing: { orgId: who.orgId, pointer: first?.pointer ?? null } };
     }
     // The product's own calls are counted and their bodies dropped.
     if (overhead) return { duplicate: false, callId, overhead };
-    if (!payload) return { duplicate: false, callId };
+    if (!payload || !adapter || !transcript) return { duplicate: false, callId };
     const [settings] = await tx.select({ payloadDays: org.payloadRetentionDays, killSwitch: org.killSwitch }).from(org).where(eq(org.id, who.orgId));
     // Kill switch: the bodies are never parsed and never stored.
     if (settings?.killSwitch) return { duplicate: false, callId, paused: true };
     // An org whose payload retention is 0 stores no bodies: they are parsed here and discarded.
     const vault = settings && settings.payloadDays > 0 ? (deps.payloads ?? null) : null;
 
-    const adapter = pickAdapter(record, payload.request);
-    const transcript = adapter.transcript(record, payload.request);
-    const ref = adapter.session(record, payload.request, transcript);
     if (!ref) {
       // No session to put it in: the call is counted, and its bodies are kept whole.
       if (!vault) return { duplicate: false, callId };
@@ -348,13 +397,13 @@ export async function processCall(db: Db, record: CallRecord, payload: Payload |
     }
 
     const { s, previousCallAt } = await lockSession(tx, who, adapter, ref, at, startedAt);
-    s.providerAccountId ??= adapter.account?.(record, payload.request) ?? null;
+    s.providerAccountId ??= account?.id ?? null;
     const auxiliary = adapter.isAuxiliary(transcript);
     const agentKey = ref.agentId ?? "main";
     const moved: Advance = auxiliary
       ? { fresh: [], mark: s.highWater[agentKey] ?? null, stale: false, continues: false }
       : advance(transcript.messages, s.highWater[agentKey], record.started_at);
-    const c: CallContext = { tx, record, payload, callId, at, startedAt, adapter, transcript, ref, s, previousCallAt, auxiliary, agentKey, moved };
+    const c: CallContext = { tx, record, payload, callId, at, startedAt, adapter, transcript, ref, s, previousCallAt, auxiliary, agentKey, moved, hint };
 
     const { pointer, stored, position } = planPayload(c, vault);
     readWorkContext(c);

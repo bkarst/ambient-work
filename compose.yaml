@@ -1,39 +1,69 @@
 # The whole product on one host: proxy, worker, dashboard, and the Postgres, Redis and
-# S3-compatible storage they need.
+# S3-compatible storage (SeaweedFS) they need.
 #
-#   docker compose up --build                                  real providers, keys from .env
+#   docker compose up --build                                  plan sign-ins: each person's own Claude or ChatGPT plan pays
+#   docker compose -f compose.yaml -f compose.api.yaml up      provider API keys from .env instead
 #   docker compose -f compose.yaml -f compose.stub.yaml up     a stub provider; nothing is billed
 #   docker compose --profile monitoring up                     adds Prometheus on :9090
 #
-# Set these in .env first (Compose reads it for the ${...} below; no container sees the file):
-#   AMBIENT_PAYLOAD_MASTER_KEY   openssl rand -base64 32. Losing it loses the stored payloads.
-#   MINIO_ROOT_PASSWORD          at least 8 characters
-#   LITELLM_MASTER_KEY           sk-… of your choosing
+# Nothing has to be set first. The stack generates its own secrets on the first start and keeps
+# them in a volume; to see them (the payload master key should be backed up):
+#   docker compose run --rm init-secrets python -m tools.init_secrets --show
+# A value set in .env for any of them is used instead of a generated one, the first time only.
+# Then open http://localhost:4100: the dashboard walks through creating the org.
 #
-# Not yet a production deployment. Identity is still the development stub: fixed keys
-# (sk-dev-dana, sk-dev-lee, sk-dev-sam) on the proxy and "viewing as" on the dashboard, with the
-# seeded Acme org. Every published port is therefore bound to this machine only.
+# Not yet a production deployment. Sign-in is not built, so the dashboard runs in development mode
+# ("viewing as") and whoever opens it first becomes the org's owner. Every published port is
+# therefore bound to this machine only.
 name: ambient-work
 
+# What every service of ours is told. Secrets are not here: deploy/with-secrets.sh loads them.
 x-ambient: &ambient
-  AMBIENT_DATABASE_URL: postgres://ambient:${POSTGRES_PASSWORD:-ambient}@postgres:5432/ambient_work
   AMBIENT_REDIS_URL: redis://redis:6379
   AMBIENT_STREAM: ambient:calls
   # The proxy stages each call's bodies here; the worker stores what the call added and removes them.
   AMBIENT_PAYLOAD_S3: s3://ambient-payloads/v1
-  AMBIENT_S3_ENDPOINT: http://minio:9000
-  AMBIENT_S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-ambient}
-  AMBIENT_S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+  AMBIENT_S3_ENDPOINT: http://storage:8333
+
+# Each of our services starts through the wrapper that loads the generated secrets.
+x-secrets: &secrets
+  entrypoint: ["/bin/sh", "/deploy/with-secrets.sh"]
+  volumes:
+    - secrets:/run/ambient:ro
+    - ./deploy/with-secrets.sh:/deploy/with-secrets.sh:ro
+
+x-proxy-image: &proxy-image
+  build:
+    context: .
+    dockerfile: router/Dockerfile
 
 services:
+  # Makes the secrets the first time, and nothing after that.
+  init-secrets:
+    <<: *proxy-image
+    command: ["python", "-m", "tools.init_secrets"]
+    environment:
+      # Optional: a value given here is used instead of a generated one.
+      AMBIENT_PAYLOAD_MASTER_KEY: ${AMBIENT_PAYLOAD_MASTER_KEY:-}
+      AMBIENT_ENROLLMENT_TOKEN: ${AMBIENT_ENROLLMENT_TOKEN:-}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+    user: root
+    volumes:
+      - secrets:/run/ambient
+    restart: "no"
+
   postgres:
     image: postgres:15
     environment:
       POSTGRES_USER: ambient
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ambient}
+      POSTGRES_PASSWORD_FILE: /run/ambient/postgres-password
       POSTGRES_DB: ambient_work
     volumes:
       - postgres:/var/lib/postgresql/data
+      - secrets:/run/ambient:ro
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ambient -d ambient_work"]
       interval: 5s
@@ -52,61 +82,58 @@ services:
       timeout: 5s
       retries: 20
 
-  minio:
-    image: minio/minio
-    command: ["server", "/data"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ambient}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+  # S3-compatible storage for payloads. SeaweedFS in its single-container mode; any S3-compatible
+  # service can take its place by pointing AMBIENT_S3_ENDPOINT at it and dropping these two services.
+  storage:
+    image: chrislusf/seaweedfs
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/run/ambient/s3.json"]
     volumes:
-      - minio:/data
+      - storage:/data
+      - secrets:/run/ambient:ro
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "nc", "-z", "localhost", "8333"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 30
 
-  minio-init:
-    image: minio/mc
+  # Creates the payload bucket once the storage server answers.
+  storage-init:
+    <<: [*proxy-image, *secrets]
+    environment: *ambient
+    command: ["python", "-m", "tools.create_bucket"]
     depends_on:
-      minio:
+      storage:
         condition: service_healthy
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ambient}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - mc alias set store http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing store/ambient-payloads
     restart: "no"
 
-  # Migrations, then the development seed (one org, two teams, three people). The seed does nothing
-  # once an org exists. It goes when teams and members can be managed from the dashboard.
   migrate:
+    <<: *secrets
     build:
       context: .
       target: worker
     environment: *ambient
-    command: ["sh", "-c", "pnpm db:migrate && pnpm db:seed"]
+    command: ["pnpm", "db:migrate"]
     depends_on:
       postgres:
         condition: service_healthy
     restart: "no"
 
   proxy:
-    build:
-      context: .
-      dockerfile: router/Dockerfile
+    <<: [*proxy-image, *secrets]
+    # Forwards each caller's own plan sign-in upstream. No provider key may be set alongside it:
+    # a key would be used instead of the caller's sign-in (compose.api.yaml is the other mode).
+    command: ["litellm", "--config", "config.subscription.yaml", "--port", "4000"]
     environment:
       <<: *ambient
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      MUSE_API_KEY: ${MUSE_API_KEY:-}
-      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
       # Records the stream could not take are buffered here until it can.
       AMBIENT_STATE_DIR: /state
       AMBIENT_CALLBACK_METRICS_PORT: "9464"
     volumes:
+      - secrets:/run/ambient:ro
+      - ./deploy/with-secrets.sh:/deploy/with-secrets.sh:ro
       - proxy-state:/state
     ports:
       - "127.0.0.1:${PROXY_PORT:-4000}:4000"
@@ -114,7 +141,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio-init:
+      storage-init:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=3)"]
@@ -125,17 +152,17 @@ services:
     restart: unless-stopped
 
   worker:
+    <<: *secrets
     build:
       context: .
       target: worker
+    command: ["pnpm", "--filter", "@ambient/worker", "exec", "tsx", "src/main.ts"]
     environment:
       <<: *ambient
-      AMBIENT_PAYLOAD_MASTER_KEY: ${AMBIENT_PAYLOAD_MASTER_KEY:?set AMBIENT_PAYLOAD_MASTER_KEY in .env (openssl rand -base64 32)}
       AMBIENT_WORKER_METRICS_PORT: "9465"
       # Summaries are off until a model is named; cards then keep their first prompt as the title.
       AMBIENT_SUMMARIZER_MODEL: ${AMBIENT_SUMMARIZER_MODEL:-}
       AMBIENT_PROXY_URL: http://proxy:4000
-      AMBIENT_SYSTEM_KEY: ${AMBIENT_SYSTEM_KEY:-}
     ports:
       - "127.0.0.1:9465:9465"
     depends_on:
@@ -143,20 +170,24 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-      minio-init:
+      storage-init:
         condition: service_completed_successfully
     restart: unless-stopped
 
   web:
+    <<: *secrets
     build:
       context: .
       # `web` once sign-in is built; the production build has no way to sign in yet.
       target: web-dev
+    command: ["pnpm", "--filter", "web", "exec", "next", "dev", "--hostname", "0.0.0.0"]
     environment:
-      AMBIENT_DATABASE_URL: postgres://ambient:${POSTGRES_PASSWORD:-ambient}@postgres:5432/ambient_work
       AUTH_MODE: dev
+      # Where people's machines reach the proxy and this dashboard. The install command is built from these.
+      AMBIENT_ROUTER_URL: ${AMBIENT_ROUTER_URL:-http://localhost:4000}
+      AMBIENT_DASHBOARD_URL: ${AMBIENT_DASHBOARD_URL:-http://localhost:4100}
     ports:
-      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+      - "127.0.0.1:${WEB_PORT:-4100}:3000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -174,7 +205,8 @@ services:
       - worker
 
 volumes:
+  secrets:
   postgres:
   redis:
-  minio:
+  storage:
   proxy-state:

@@ -166,6 +166,33 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
           )}
         </Section>
 
+        <Section
+          title={`Prompts${t.turns.length ? ` · ${t.turns.length}` : ""}`}
+          aside={!t.promptsVisible && t.turns.length > 0 ? <span className="text-meta text-faint">Hidden by team setting</span> : undefined}
+        >
+          {!t.turns.length ? (
+            <p className="text-muted">No one has prompted an agent on this task yet.</p>
+          ) : !t.promptsVisible ? (
+            <p className="text-muted">
+              {t.turns.length} {t.turns.length === 1 ? "prompt" : "prompts"}. The team shows summaries only; an admin can change that under Settings → Teams.
+            </p>
+          ) : (
+            <ol className="space-y-2">
+              {t.turns.map((x, i) => (
+                <li key={x.id} className="grid grid-cols-[2rem_1fr] gap-2">
+                  <span className="num pt-2 text-meta text-faint">{i + 1}</span>
+                  <div>
+                    <p className="whitespace-pre-wrap rounded-md bg-raised p-2 text-ink">{x.prompt ?? <span className="text-faint">(no text)</span>}</p>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-meta text-faint">
+                      <HarnessBadge harness={x.harness} /> {x.userName ?? "Unattributed"} · {clock(x.at)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Section>
+
         <Section title="Timeline" aside={!t.promptsVisible && t.turns.length > 0 ? <span className="text-meta text-faint">Prompts hidden by team setting</span> : undefined}>
           {(() => {
             const rows = timeline(t);

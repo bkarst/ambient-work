@@ -51,7 +51,7 @@ export class FileStore implements ObjectStore {
 export function s3Client(cfg: S3Config): S3Client {
   return new S3Client({
     region: cfg.region,
-    // A custom endpoint is MinIO or similar, which serves buckets by path, not by host name.
+    // A custom endpoint is a self-hosted S3-compatible server, which serves buckets by path, not by host name.
     ...(cfg.endpoint ? { endpoint: cfg.endpoint, forcePathStyle: true } : {}),
     ...(cfg.accessKeyId && cfg.secretAccessKey ? { credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey } } : {}),
   });

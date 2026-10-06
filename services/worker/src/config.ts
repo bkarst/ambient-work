@@ -18,6 +18,7 @@ const schema = z.object({
   AMBIENT_KEEP_STAGED: optional,
   AMBIENT_WORKER_METRICS_PORT: optional,
   AMBIENT_SYSTEM_USER_ID: optional,
+  AMBIENT_ENROLLMENT_USER_ID: optional,
   AMBIENT_PROXY_URL: optional,
   AMBIENT_SYSTEM_KEY: optional,
   AMBIENT_SUMMARIZER_MODEL: optional,
@@ -32,7 +33,8 @@ export interface S3Config {
   secretAccessKey?: string;
 }
 
-export interface SummarizerConfig {
+/** The product's own model access, through the proxy under the system key: summaries and task segmentation (model.ts). */
+export interface ModelConfig {
   proxyUrl: string;
   apiKey: string;
   /** Fallback when the org has not chosen a model. */
@@ -57,12 +59,15 @@ export interface Config {
   metricsPort: number;
   /** LiteLLM user id of the product's own key. Only its calls can be overhead. */
   systemUserId: string;
-  /** Null while no proxy URL and system key are set: cards then keep their first prompt as the title. */
-  summarizer: SummarizerConfig | null;
+  /** LiteLLM user id of the org's enrollment token: the one key every plan user's harness sends. */
+  enrollmentUserId: string;
+  /** Null while no proxy URL and system key are set: cards then keep their first prompt as the title, and branch and timing segment. */
+  model: ModelConfig | null;
 }
 
 export const DEFAULT_STREAM = "ambient:calls";
 export const DEFAULT_SYSTEM_USER_ID = "ambient-work-system";
+export const DEFAULT_ENROLLMENT_USER_ID = "ambient-work-enrollment";
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = schema.parse(env);
@@ -78,7 +83,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     keepStaged: e.AMBIENT_KEEP_STAGED === "1",
     metricsPort: Number(e.AMBIENT_WORKER_METRICS_PORT) || 0,
     systemUserId: e.AMBIENT_SYSTEM_USER_ID ?? DEFAULT_SYSTEM_USER_ID,
-    summarizer:
+    enrollmentUserId: e.AMBIENT_ENROLLMENT_USER_ID ?? DEFAULT_ENROLLMENT_USER_ID,
+    model:
       e.AMBIENT_PROXY_URL && e.AMBIENT_SYSTEM_KEY
         ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? null, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
         : null,

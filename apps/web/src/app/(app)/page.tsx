@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Chip, HarnessBadge, StatusDot } from "@/components/bits";
 import { TaskPanel } from "@/components/task-panel";
-import { ago, daysAgo, money, STATUS_LABEL } from "@/lib/format";
+import { ago, daysAgo, money, STATUS_LABEL, tokens } from "@/lib/format";
 import { one, withParams, type SearchParams } from "@/lib/params";
 import { getTaskDetail, listTasks, type BoardTask } from "@/lib/queries";
 import { canEditIn, canMove, getViewer } from "@/lib/viewer";
@@ -21,17 +22,44 @@ function Row({ task, href }: { task: BoardTask; href: string }) {
         {task.harnesses.map((h) => (
           <HarnessBadge key={h} harness={h} />
         ))}
-        <span className="num w-14 text-right text-meta text-muted">{task.tokens ? money(task.cost) : ""}</span>
-        <time dateTime={task.lastActivityAt} className="num w-8 text-right text-meta text-faint">{ago(task.lastActivityAt)}</time>
+        {COLUMNS.map((c) => (
+          <span key={c.label} className={`num ${c.width} text-right text-meta ${c.label === "when" ? "text-faint" : "text-muted"}`}>
+            {c.cell(task)}
+          </span>
+        ))}
       </Link>
     </li>
+  );
+}
+
+/** The numbers each row shows, in order; a count is blank rather than 0 while the task has no traffic. */
+const COLUMNS: { label: string; width: string; cell: (t: BoardTask) => ReactNode }[] = [
+  { label: "prompts", width: "w-12", cell: (t) => t.prompts || "" },
+  { label: "tools", width: "w-12", cell: (t) => t.toolCalls || "" },
+  { label: "in", width: "w-12", cell: (t) => (t.inputTokens ? tokens(t.inputTokens) : "") },
+  { label: "out", width: "w-12", cell: (t) => (t.outputTokens ? tokens(t.outputTokens) : "") },
+  { label: "cost", width: "w-14", cell: (t) => (t.tokens ? money(t.cost) : "") },
+  { label: "when", width: "w-8", cell: (t) => <time dateTime={t.lastActivityAt}>{ago(t.lastActivityAt)}</time> },
+];
+
+/** The group's title with the column labels lined up over the rows. */
+function Heading({ title }: { title: string }) {
+  return (
+    <div className="mb-1 flex items-baseline gap-3 px-3 text-meta font-medium uppercase tracking-wide text-faint">
+      <h2 className="min-w-0 flex-1">{title}</h2>
+      {COLUMNS.map((c) => (
+        <span key={c.label} className={`${c.width} text-right`}>
+          {c.label}
+        </span>
+      ))}
+    </div>
   );
 }
 
 function Group({ title, tasks, empty, params }: { title: string; tasks: BoardTask[]; empty: string; params: Awaited<SearchParams> }) {
   return (
     <section>
-      <h2 className="mb-1 px-3 text-meta font-medium uppercase tracking-wide text-faint">{title}</h2>
+      <Heading title={title} />
       {tasks.length ? (
         <ul className="rounded-xl border border-line bg-surface p-1">
           {tasks.map((t) => (

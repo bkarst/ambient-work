@@ -12,6 +12,12 @@ model_list:
   - model_name: "claude-*"
     litellm_params:
       model: "anthropic/claude-*"
+  # The product's own model, for summaries and segmentation. Paid by MUSE_API_KEY, not a plan login.
+  - model_name: "muse-*"
+    litellm_params:
+      model: "meta/muse-*"
+      api_key: os.environ/MUSE_API_KEY
+      api_base: os.environ/MUSE_API_BASE
 
 litellm_settings:
   callbacks: ambient_callback.ambient_work
