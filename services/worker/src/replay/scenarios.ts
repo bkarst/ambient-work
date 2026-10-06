@@ -1,0 +1,93 @@
+// The spec's key scenarios (§ Users and key scenarios) as scripted sessions against the dev seed.
+import type { CallRecord } from "../record";
+import { bash, ClaudeCodeSim, CodexSim, edit, ocBash, ocEdit, ocRead, OpenCodeSim, read, sh, type OpenCodeWire } from "./sim";
+
+const PAYMENTS = "/Users/dana/src/payments-api";
+const STORE = "/Users/sam/src/storefront";
+
+/** Scenario 1: auto-tracked task, all the way from first prompt to deploy. */
+export function flakyLoginTest(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-1111-4c0a-9d6e-000000000001", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: PAYMENTS });
+  s.auxiliary()
+    .prompt("The login test in tests/test_login.py is flaky on CI, it fails maybe one run in five. Find out why and fix it.")
+    .agent("I'll look at the test and the session fixture.", [read("tests/test_login.py"), bash("git remote -v", "origin\tgit@github.com:acme/payments-api.git (fetch)\norigin\tgit@github.com:acme/payments-api.git (push)")])
+    .subagent("agent-a1", "Find every place the session token expiry is computed.", [bash("rg -n 'expires_at' src", "src/auth/session.py:41: expires_at = now() + ttl")], "It is computed once, in src/auth/session.py:41.")
+    .agent("The test compares against wall-clock time. I'll freeze the clock.", [bash("git checkout -b fix-flaky-login-test", "Switched to a new branch 'fix-flaky-login-test'"), edit("tests/test_login.py")])
+    .agent("Running the one test first.", [bash("pytest tests/test_login.py -q", "3 passed in 0.41s")])
+    .agent("Now the whole suite.", [bash("pytest -q", "212 passed in 18.20s")])
+    .agent("The test froze time incorrectly before; it now uses a fixed clock and passes 50 runs in a row.")
+    .wait(240)
+    .prompt("Great. Commit it and open a PR.")
+    .agent("", [bash('git add -A && git commit -m "Fix flaky login test by freezing the clock"', "[fix-flaky-login-test 3f9c2ab] Fix flaky login test by freezing the clock\n 1 file changed, 6 insertions(+), 3 deletions(-)")])
+    .agent("", [bash("git push -u origin fix-flaky-login-test", "To github.com:acme/payments-api.git\n * [new branch]      fix-flaky-login-test -> fix-flaky-login-test")])
+    .agent("", [bash('gh pr create --title "Fix flaky login test" --body "Freezes the clock."', "https://github.com/acme/payments-api/pull/481")])
+    .agent("Opened https://github.com/acme/payments-api/pull/481.");
+  return s.records;
+}
+
+/** Scenario 1, continued later in the same session: merge and deploy. */
+export function flakyLoginDeploy(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-1111-4c0a-9d6e-000000000009", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: PAYMENTS, branch: "fix-flaky-login-test" });
+  s.prompt("The PR is approved. Merge it and deploy to production.")
+    .agent("", [bash("gh pr merge 481 --squash", "✓ Squashed and merged pull request #481")])
+    .agent("", [bash("./scripts/deploy.sh production", "Deployed payments-api@3f9c2ab to production")])
+    .agent("Merged and deployed.");
+  return s.records;
+}
+
+/** Scenario 2: a planned card (PAY-1 in the seed), started in Codex with its key in the prompt. */
+export function plannedRateLimit(): CallRecord[] {
+  const s = new CodexSim({ sessionId: "0199c1d2-2222-7abc-8def-000000000002", litellmUserId: "user-lee", litellmTeamId: "team-payments", cwd: PAYMENTS });
+  s.prompt("PAY-1: Add rate limiting to upload API.\nAcceptance criteria:\n- Requests over the limit get a 429 with Retry-After\n- Limits are configurable per key")
+    .agent("I'll start with the upload handler.", [sh("rg -n 'def upload' src", "src/api/upload.py:22:def upload(request):")])
+    .agent("", [sh("cat > src/api/limiter.py <<'EOF'\nimport time\n\ndef check(key):\n    pass  # pytest is not run here\nEOF\nsed -i '' 's/return handle(request)/limiter.check(request.api_key); return handle(request)/' src/api/upload.py", "")])
+    .agent("", [sh("pytest tests/api/test_upload.py -q", "..F.\n1 failed, 3 passed in 1.02s", true)])
+    .agent("One test fails because Retry-After is missing; fixing that next.");
+  return s.records;
+}
+
+/** A session that only asks a question: counts toward cost, hidden from the board. */
+export function question(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-3333-4c0a-9d6e-000000000003", litellmUserId: "user-sam", litellmTeamId: "team-web", cwd: STORE });
+  s.prompt("How does the cart total get rounded? I see two different helpers.")
+    .agent("Let me look.", [bash("rg -n 'round' src/cart", "src/cart/total.ts:12: export const roundCents = …"), read("src/cart/total.ts")])
+    .agent("Only roundCents is used for totals; the other helper is for display.");
+  return s.records;
+}
+
+/** Work that is edited and only partly tested: stays In progress with a "partial tests" badge. */
+export function orderHistory(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-4444-4c0a-9d6e-000000000004", litellmUserId: "user-sam", litellmTeamId: "team-web", cwd: STORE, branch: "order-history" });
+  s.prompt("Add an empty state to the order history list when the customer has no orders.")
+    .agent("", [read("src/account/OrderHistory.tsx"), edit("src/account/OrderHistory.tsx")])
+    .agent("", [bash("pnpm vitest run src/account/OrderHistory.test.tsx", " ✓ src/account/OrderHistory.test.tsx (4 tests)\n Test Files  1 passed (1)")])
+    .agent("Added the empty state and a test for it.");
+  return s.records;
+}
+
+/** An OpenCode session: a child session as subagent, and test and commit evidence read from output alone. */
+export function webhookRetry(wire: OpenCodeWire = "responses"): CallRecord[] {
+  const s = new OpenCodeSim({ sessionId: "ses_eeee82e00ffePDzAk6IB000006", litellmUserId: "user-lee", litellmTeamId: "team-payments", cwd: PAYMENTS, wire });
+  s.prompt("The webhook sender gives up after one failed delivery. Add a retry with backoff and cover it with a test.")
+    .agent("Looking at the sender first.", [ocRead(`${PAYMENTS}/src/webhooks/sender.py`), ocBash("git remote -v", "origin\tgit@github.com:acme/payments-api.git (fetch)\norigin\tgit@github.com:acme/payments-api.git (push)\n")])
+    .auxiliary()
+    .subagent("ses_eeee6995bffe72pJTRt0000007", "List every caller of send_webhook() with file and line. Research only.", [ocBash("rg -n 'send_webhook\\(' src", "src/billing/events.py:88:    send_webhook(event)\n")], "One caller: src/billing/events.py:88.")
+    .agent("", [ocBash("git checkout -b webhook-retry", "Switched to a new branch 'webhook-retry'\n")])
+    .agent("Adding the retry loop and a test for it.", [ocEdit(`${PAYMENTS}/src/webhooks/sender.py`), ocEdit(`${PAYMENTS}/tests/test_sender.py`)])
+    .agent("", [ocBash("python3 -m pytest -q 2>&1 || true", "..F.\n1 failed, 3 passed in 0.81s\n")])
+    .agent("The backoff cap was off by one.", [ocEdit(`${PAYMENTS}/src/webhooks/sender.py`)])
+    .agent("", [ocBash("python3 -m pytest -q", "....\n4 passed in 0.79s\n")])
+    .agent("", [ocBash('git add -A && git commit -m "Retry webhook delivery with backoff"', "[webhook-retry 8c1d2e4] Retry webhook delivery with backoff\n 2 files changed, 31 insertions(+), 4 deletions(-)\n")])
+    .agent("Webhook delivery now retries three times with backoff; the suite passes and the change is committed on webhook-retry.");
+  return s.records;
+}
+
+/** A key that maps to no user: lands in the Unattributed queue, never on a board. */
+export function unattributed(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-5555-4c0a-9d6e-000000000005", litellmUserId: null, litellmTeamId: null, cwd: "/home/ci/job" });
+  s.prompt("Bump the lockfile.").agent("", [bash("pnpm install", "Done in 4s")]).agent("Done.");
+  return s.records;
+}
+
+export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, unattributed };
+export type ScenarioName = keyof typeof SCENARIOS;

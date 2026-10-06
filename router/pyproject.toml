@@ -1,0 +1,23 @@
+[project]
+name = "ambient-work-router"
+version = "0.0.0"
+description = "LiteLLM capture callback for Ambient Work"
+requires-python = ">=3.11"
+dependencies = [
+  "redis>=5.0",
+]
+
+[project.optional-dependencies]
+# The proxy itself; the callback only needs litellm's CustomLogger base class at runtime.
+proxy = ["litellm[proxy]>=1.75"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+package = false

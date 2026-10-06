@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+/* Visual language (spec § Dashboard experience): neutral surfaces, one accent for what is
+   clickable, amber only for what needs attention, status carried by position plus a small dot. */
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --raised: #fafaf8;
+  --line: #e5e4df;
+  --ink: #1b1b19;
+  --muted: #66655f;
+  --faint: #96958f;
+  --accent: #3a56d4;
+  --accent-fg: #ffffff;
+  --accent-soft: #edf0fc;
+  --attn: #a8530a;
+  --attn-bg: #fdf1cf;
+  --st-planned: #96958f;
+  --st-in-progress: #2f7de1;
+  --st-tested: #0f9488;
+  --st-completed: #7a4ddb;
+  --st-deployed: #1f9d4d;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111110;
+    --surface: #1a1a18;
+    --raised: #20201e;
+    --line: #2e2e2b;
+    --ink: #ececea;
+    --muted: #a5a49e;
+    --faint: #75746e;
+    --accent: #93a5fb;
+    --accent-fg: #111110;
+    --accent-soft: #20264a;
+    --attn: #f5bd4f;
+    --attn-bg: #3a2d0e;
+    --st-planned: #75746e;
+    --st-in-progress: #5b9df0;
+    --st-tested: #2bb5a8;
+    --st-completed: #a182f0;
+    --st-deployed: #3fbf6c;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-attn: var(--attn);
+  --color-attn-bg: var(--attn-bg);
+  --color-st-planned: var(--st-planned);
+  --color-st-in_progress: var(--st-in-progress);
+  --color-st-tested: var(--st-tested);
+  --color-st-completed: var(--st-completed);
+  --color-st-deployed: var(--st-deployed);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  /* One family, three sizes. */
+  --text-title: 0.9375rem;
+  --text-title--line-height: 1.35;
+  --text-body: 0.8125rem;
+  --text-body--line-height: 1.5;
+  --text-meta: 0.71875rem;
+  --text-meta--line-height: 1.4;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+/* Numbers and cost line up in columns. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+@keyframes panel-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+}
+.panel-in {
+  animation: panel-in 200ms ease-out;
+}
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.card-in {
+  animation: card-in 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-in,
+  .card-in {
+    animation: none;
+  }
+}

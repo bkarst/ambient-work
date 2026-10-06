@@ -1,0 +1,267 @@
+import { describe, expect, it } from "vitest";
+import { pickAdapter } from "../src/adapters";
+import { callRecordSchema, type CallRecord } from "../src/record";
+import { flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
+import { extractSignals } from "../src/signals";
+import { advance, fallbackTitle, newTurnPrompt } from "../src/turns";
+
+const rules = { testCommands: [], deployCommands: [] };
+
+function record(over: Partial<CallRecord> & { headers?: Record<string, string>; route?: string }): CallRecord {
+  return callRecordSchema.parse({ v: 1, call_id: "c1", status: "success", started_at: "2026-10-05T10:00:00Z", ...over });
+}
+
+describe("Claude Code adapter", () => {
+  const records = flakyLoginTest();
+  const main = records.filter((r) => !r.headers["x-claude-code-agent-id"] && (r.payload!.request as { tools?: unknown }).tools);
+
+  it("reads session and agent ids from headers", () => {
+    const sub = records.find((r) => r.headers["x-claude-code-agent-id"])!;
+    const adapter = pickAdapter(sub, sub.payload!.request);
+    expect(adapter.id).toBe("claude_code");
+    const t = adapter.transcript(sub, sub.payload!.request);
+    expect(adapter.session(sub, sub.payload!.request, t)).toEqual({
+      sessionId: "5f0c2a9e-1111-4c0a-9d6e-000000000001", inferred: false, agentId: "agent-a1", parentAgentId: "main",
+    });
+  });
+
+  it("falls back to the session id inside metadata.user_id", () => {
+    const body = { messages: [{ role: "user", content: "hi" }], metadata: { user_id: "user_abc_account_1_session_0f8fad5b-d9cb-469f-a165-70867728950e" } };
+    const rec = record({ route: "/v1/messages", headers: { "user-agent": "claude-cli/1.0.0" } });
+    const adapter = pickAdapter(rec, body);
+    expect(adapter.session(rec, body, adapter.transcript(rec, body))?.sessionId).toBe("0f8fad5b-d9cb-469f-a165-70867728950e");
+  });
+
+  it("classifies tool-less calls as auxiliary", () => {
+    const aux = records[0];
+    const adapter = pickAdapter(aux, aux.payload!.request);
+    expect(adapter.isAuxiliary(adapter.transcript(aux, aux.payload!.request))).toBe(true);
+    expect(adapter.isAuxiliary(adapter.transcript(main[0], main[0].payload!.request))).toBe(false);
+  });
+
+  it("starts a turn on user-written text only, with injected reminders stripped", () => {
+    const adapter = pickAdapter(main[0], main[0].payload!.request);
+    const first = adapter.transcript(main[0], main[0].payload!.request);
+    const a = advance(first.messages, undefined, main[0].started_at);
+    expect(newTurnPrompt(first.messages, a.fresh, adapter)).toMatch(/^The login test in tests\/test_login.py is flaky/);
+
+    // The second call's newest message is a tool result: same turn.
+    const second = adapter.transcript(main[1], main[1].payload!.request);
+    const b = advance(second.messages, a.mark!, main[1].started_at);
+    expect(b.fresh).toHaveLength(2);
+    expect(newTurnPrompt(second.messages, b.fresh, adapter)).toBeNull();
+    // A retry of the same request has nothing new.
+    expect(advance(second.messages, b.mark!, main[1].started_at).fresh).toHaveLength(0);
+  });
+
+  it("ignores messages the harness injects as the user", () => {
+    const adapter = pickAdapter(main[0], main[0].payload!.request);
+    expect(adapter.userText("<system-reminder>todo list is empty</system-reminder>")).toBe("");
+    expect(adapter.userText("<task-notification>build finished</task-notification>")).toBe("");
+    expect(adapter.userText("<command-name>/review</command-name><command-args>481</command-args>")).toBe("/review 481");
+  });
+
+  it("still reads the environment from the system prompt, where older releases put it", () => {
+    const body = { system: "# Environment\n - Working directory: /w/api\ngitStatus: Current branch: fix-1\n", messages: [{ role: "user", content: "hi" }], tools: [{ name: "Bash" }] };
+    const rec = record({ route: "/v1/messages", headers: { "x-claude-code-session-id": "s" } });
+    const adapter = pickAdapter(rec, body);
+    expect(adapter.context(adapter.transcript(rec, body))).toEqual({ cwd: "/w/api", branch: "fix-1" });
+  });
+
+  it("reads working directory and branch from the first user message's environment reminder", () => {
+    const adapter = pickAdapter(main[0], main[0].payload!.request);
+    expect(adapter.context(adapter.transcript(main[0], main[0].payload!.request))).toEqual({
+      cwd: "/Users/dana/src/payments-api", branch: "main",
+    });
+  });
+
+  it("extracts signals from the whole scripted session", () => {
+    const last = main[main.length - 1];
+    const adapter = pickAdapter(last, last.payload!.request);
+    const t = adapter.transcript(last, last.payload!.request);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((s) => `${s.kind}:${s.outcome}${s.partial ? ":partial" : ""}`)).toEqual([
+      "edit:success", "test_run:success:partial", "test_run:success", "commit:success", "push:success", "pr_opened:success",
+    ]);
+    expect(found).toMatchObject({ hasWork: true, branch: "fix-flaky-login-test", repo: "acme/payments-api" });
+    expect(found.signals.find((s) => s.kind === "commit")!.details.sha).toBe("3f9c2ab");
+    expect(found.signals.find((s) => s.kind === "pr_opened")!.details.url).toBe("https://github.com/acme/payments-api/pull/481");
+  });
+});
+
+describe("Codex adapter", () => {
+  const records = plannedRateLimit();
+
+  it("reads the session id from the turn metadata header and the cwd from the environment context", () => {
+    const rec = records[0];
+    const adapter = pickAdapter(rec, rec.payload!.request);
+    expect(adapter.id).toBe("codex");
+    const t = adapter.transcript(rec, rec.payload!.request);
+    expect(adapter.session(rec, rec.payload!.request, t)?.sessionId).toBe("0199c1d2-2222-7abc-8def-000000000002");
+    expect(adapter.context(t).cwd).toBe("/Users/dana/src/payments-api");
+    expect(newTurnPrompt(t.messages, t.messages, adapter)).toMatch(/^PAY-1: Add rate limiting/);
+  });
+
+  it("reads commands out of code-mode scripts, and file writes out of the shell", () => {
+    const rec = records[records.length - 1];
+    const adapter = pickAdapter(rec, rec.payload!.request);
+    const t = adapter.transcript(rec, rec.payload!.request);
+    expect(adapter.isAuxiliary(t)).toBe(false);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((s) => `${s.kind}:${s.outcome}`)).toEqual(["edit:success", "test_run:failure"]);
+    // The heredoc body mentions pytest and is not a command; both written files are found.
+    expect(found.signals[0].details.files).toEqual(["src/api/limiter.py", "src/api/upload.py"]);
+  });
+
+  it("is recognized from the request body when a proxy drops the headers", () => {
+    const rec = { ...records[0], headers: {} };
+    const adapter = pickAdapter(rec, rec.payload!.request);
+    expect(adapter.id).toBe("codex");
+    expect(adapter.session(rec, rec.payload!.request, adapter.transcript(rec, rec.payload!.request))?.sessionId).toBe("0199c1d2-2222-7abc-8def-000000000002");
+  });
+
+  it("still parses the function-call shape of older releases", () => {
+    const body = {
+      instructions: "You are Codex.",
+      tools: [{ type: "function", name: "shell" }],
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "fix it" }] },
+        { type: "function_call", call_id: "c1", name: "shell", arguments: JSON.stringify({ command: ["bash", "-lc", "pytest -q"] }) },
+        { type: "function_call_output", call_id: "c1", output: JSON.stringify({ output: "3 passed", metadata: { exit_code: 0 } }) },
+        { type: "custom_tool_call", call_id: "c2", name: "apply_patch", input: "*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** End Patch" },
+        { type: "custom_tool_call_output", call_id: "c2", output: "Success. Updated the following files:\nM src/a.py" },
+      ],
+    };
+    const rec = record({ route: "/v1/responses", headers: { "x-codex-turn-metadata": '{"session_id":"s1"}' } });
+    const adapter = pickAdapter(rec, body);
+    const t = adapter.transcript(rec, body);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((s) => `${s.kind}:${s.outcome}`)).toEqual(["test_run:success", "edit:success"]);
+    expect(found.signals[1].details.files).toEqual(["src/a.py"]);
+  });
+});
+
+describe.each(["responses", "messages", "chat"] as const)("OpenCode adapter on the %s format", (wire) => {
+  const records = webhookRetry(wire);
+  const parsed = (rec: CallRecord) => {
+    const adapter = pickAdapter(rec, rec.payload!.request);
+    const t = adapter.transcript(rec, rec.payload!.request);
+    return { adapter, t, ref: adapter.session(rec, rec.payload!.request, t) };
+  };
+  const hasTools = (r: CallRecord) => "tools" in (r.payload!.request as object);
+  const main = records.filter((r) => !r.headers["x-opencode-parent-session-id"] && hasTools(r));
+
+  it("reads the session id from its header and rolls a child session up into its parent", () => {
+    const first = parsed(main[0]);
+    expect(first.adapter.id).toBe("opencode");
+    expect(first.ref).toEqual({ sessionId: "ses_eeee82e00ffePDzAk6IB000006", inferred: false, agentId: null, parentAgentId: null });
+    const sub = parsed(records.find((r) => r.headers["x-opencode-parent-session-id"])!);
+    expect(sub.ref).toEqual({ sessionId: "ses_eeee82e00ffePDzAk6IB000006", inferred: false, agentId: "ses_eeee6995bffe72pJTRt0000007", parentAgentId: "main" });
+  });
+
+  it("starts a turn on the prompt without the quotes `opencode run` adds, and reads the cwd from <env>", () => {
+    const { adapter, t } = parsed(main[0]);
+    expect(newTurnPrompt(t.messages, t.messages, adapter)).toBe("The webhook sender gives up after one failed delivery. Add a retry with backoff and cover it with a test.");
+    expect(adapter.context(t)).toEqual({ cwd: "/Users/dana/src/payments-api", branch: null });
+    expect(adapter.isAuxiliary(t)).toBe(false);
+  });
+
+  it("classifies the title call as auxiliary", () => {
+    const { adapter, t } = parsed(records.find((r) => !hasTools(r))!);
+    expect(adapter.id).toBe("opencode");
+    expect(adapter.isAuxiliary(t)).toBe(true);
+  });
+
+  it("extracts edits, test runs, the branch and the commit from output that carries no exit code", () => {
+    const { t } = parsed(main[main.length - 1]);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((s) => `${s.kind}:${s.outcome}`)).toEqual([
+      "edit:success", "edit:success", "test_run:failure", "edit:success", "test_run:success", "commit:success",
+    ]);
+    expect(found.signals[0].details.files).toEqual(["/Users/dana/src/payments-api/src/webhooks/sender.py"]);
+    expect(found).toMatchObject({ hasWork: true, branch: "webhook-retry", repo: "acme/payments-api" });
+  });
+});
+
+describe("OpenCode adapter", () => {
+  const messages = (command: string, output: string, extra: object = {}) => ({
+    system: [{ type: "text", text: "You are OpenCode." }],
+    tools: [{ name: "bash" }],
+    messages: [
+      { role: "user", content: [{ type: "text", text: "go" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "bash", input: { command } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: output, ...extra }] },
+    ],
+  });
+  const rec = record({ route: "/v1/messages", key_hash: "k1", headers: { "user-agent": "opencode/1.18.34 ai-sdk/provider-utils/4.0.46 runtime/bun/1.3.14", "x-opencode-session-id": "ses_1" } });
+  const signals = (body: object) => {
+    const adapter = pickAdapter(rec, body);
+    const t = adapter.transcript(rec, body);
+    return extractSignals(t.messages, t.messages, { testCommands: [], deployCommands: ["^\\./deploy\\.sh"] }).signals.map((s) => `${s.kind}:${s.outcome}`);
+  };
+
+  it("does not take an unflagged result as success: a test run that crashed is not a pass", () => {
+    expect(signals(messages("python3 -m pytest -q", "Traceback (most recent call last):\n  ...\nImportError: dlopen(_time_machine.so): incompatible architecture"))).toEqual([]);
+    expect(signals(messages("python3 -m unittest -q", "Ran 2 tests in 0.000s\n\nOK\n"))).toEqual(["test_run:success"]);
+    expect(signals(messages("python3 -m unittest -q", "Ran 2 tests in 0.000s\n\nFAILED (failures=1)\n"))).toEqual(["test_run:failure"]);
+  });
+
+  it("counts a push, a merge or a deploy only when the output proves it", () => {
+    expect(signals(messages("git push -u origin fix", "To github.com:acme/api.git\n * [new branch]      fix -> fix\n"))).toEqual(["push:success"]);
+    expect(signals(messages("git push", "To github.com:acme/api.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs\n"))).toEqual([]);
+    expect(signals(messages("gh pr merge 4 --squash", "✓ Squashed and merged pull request #4\n"))).toEqual(["pr_merged:success"]);
+    expect(signals(messages("gh pr merge 4 --squash", "GraphQL: Pull request is not mergeable\n"))).toEqual([]);
+    expect(signals(messages("./deploy.sh production", "Deployed api@3f9c2ab to production\n"))).toEqual([]);
+  });
+
+  it("drops an edit whose tool call threw", () => {
+    const body = messages("", "Error: oldString not found in content", { is_error: true });
+    (body.messages[1].content as { name: string; input: object }[])[0] = { ...body.messages[1].content[0], name: "edit", input: { filePath: "/w/a.py", oldString: "x", newString: "y" } };
+    expect(signals(body)).toEqual([]);
+  });
+
+  it("falls back to the prompt cache key, then to a fingerprint, when the session header is missing", () => {
+    const bare = { ...rec, headers: { "user-agent": rec.headers["user-agent"] } };
+    const body = { input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }], prompt_cache_key: "ses_9", tools: [{ type: "function", name: "bash" }] };
+    const responses = { ...bare, route: "/v1/responses" };
+    const adapter = pickAdapter(responses, body);
+    expect(adapter.id).toBe("opencode");
+    expect(adapter.session(responses, body, adapter.transcript(responses, body))).toMatchObject({ sessionId: "ses_9", inferred: false });
+    const chat = { messages: [{ role: "system", content: "You are opencode." }, { role: "user", content: "hi" }] };
+    const old = { ...bare, route: "/v1/chat/completions" };
+    expect(adapter.session(old, chat, adapter.transcript(old, chat))).toMatchObject({ sessionId: expect.stringMatching(/^fp_/), inferred: true });
+  });
+
+  it("strips injected reminders from the prompt and leaves an unquoted prompt alone", () => {
+    const adapter = pickAdapter(rec, {});
+    expect(adapter.userText("<system-reminder>\nPlan mode is active.\n</system-reminder>")).toBe("");
+    expect(adapter.userText('"say \\"hi\\" twice"')).toBe('say "hi" twice');
+    expect(adapter.userText('rename "foo" to "bar"')).toBe('rename "foo" to "bar"');
+  });
+});
+
+describe("generic adapter", () => {
+  const body = (extra: object[] = []) => ({
+    messages: [{ role: "system", content: "You are a bot." }, { role: "user", content: "Refactor the parser" }, ...extra],
+  });
+
+  it("fingerprints a session from key, system prompt and first user message", () => {
+    const rec = record({ route: "/v1/chat/completions", key_hash: "k1", headers: { "user-agent": "aider/0.9" } });
+    const adapter = pickAdapter(rec, body());
+    expect(adapter.id).toBe("other");
+    const one = adapter.session(rec, body(), adapter.transcript(rec, body()))!;
+    const grown = body([{ role: "assistant", content: "ok" }, { role: "user", content: "and add tests" }]);
+    const two = adapter.session(rec, grown, adapter.transcript(rec, grown))!;
+    expect(one).toMatchObject({ inferred: true });
+    expect(two.sessionId).toBe(one.sessionId);
+    const other = record({ route: "/v1/chat/completions", key_hash: "k2" });
+    expect(adapter.session(other, body(), adapter.transcript(other, body()))!.sessionId).not.toBe(one.sessionId);
+  });
+});
+
+describe("fallbackTitle", () => {
+  it("uses the first prompt line, cut to 80 characters", () => {
+    expect(fallbackTitle("\nFix the login test\nmore detail")).toBe("Fix the login test");
+    expect(fallbackTitle("x".repeat(200))).toHaveLength(80);
+  });
+});

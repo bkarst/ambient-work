@@ -1,0 +1,30 @@
+# Local development proxy. Start with:  ./dev-proxy.sh
+# Users and teams match the dev seed (packages/db/src/seed.ts).
+model_list:
+  # Anthropic-format passthrough for Claude Code. ANTHROPIC_API_BASE lets a local stub stand in
+  # for the provider.
+  - model_name: "claude-*"
+    litellm_params:
+      model: "anthropic/claude-*"
+      api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: os.environ/ANTHROPIC_API_BASE
+  - model_name: "gpt-*"
+    litellm_params:
+      model: "openai/gpt-*"
+      api_key: os.environ/OPENAI_API_KEY
+      api_base: os.environ/OPENAI_API_BASE
+  # Meta's Muse models (https://api.meta.ai/v1), the model real-traffic tests use. Serves all three
+  # wire formats, so any harness can be pointed at it.
+  - model_name: "muse-*"
+    litellm_params:
+      model: "meta/muse-*"
+      api_key: os.environ/MUSE_API_KEY
+      api_base: os.environ/MUSE_API_BASE
+
+litellm_settings:
+  callbacks: ambient_callback.ambient_work
+
+general_settings:
+  # Fixed dev keys (sk-dev-dana, sk-dev-lee, sk-dev-sam) instead of virtual keys; see dev_auth.py.
+  master_key: os.environ/LITELLM_MASTER_KEY
+  custom_auth: dev_auth.user_api_key_auth

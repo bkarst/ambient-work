@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Runs the LiteLLM proxy with the Ambient Work callback for local development.
+#   MODE=stub (default)   a stub provider answers model calls, so nothing is billed
+#   MODE=api              real providers, paid by ANTHROPIC_API_KEY / OPENAI_API_KEY / MUSE_API_KEY
+#   MODE=subscription     real providers, paid by each harness's own subscription login
+set -euo pipefail
+cd "$(dirname "$0")"
+set -a; [ -f ../.env ] && . ../.env; set +a
+
+PORT="${PORT:-4000}"
+MODE="${MODE:-stub}"
+CONFIG=config.dev.yaml
+case "$MODE" in
+  stub)
+    STUB_PORT="${STUB_PORT:-4010}"
+    uv run python dev/stub_provider.py "$STUB_PORT" &
+    trap 'kill %1 2>/dev/null || true' EXIT
+    export ANTHROPIC_API_KEY=stub ANTHROPIC_API_BASE="http://localhost:$STUB_PORT"
+    export OPENAI_API_KEY=stub OPENAI_API_BASE="http://localhost:$STUB_PORT/v1"
+    export MUSE_API_KEY=stub MUSE_API_BASE="http://localhost:$STUB_PORT/v1"
+    ;;
+  api) ;;
+  subscription)
+    CONFIG=config.subscription.yaml
+    # A provider key in the environment would be used instead of the caller's login.
+    unset ANTHROPIC_API_KEY ANTHROPIC_API_BASE OPENAI_API_KEY OPENAI_API_BASE
+    ;;
+  *) echo "unknown MODE=$MODE (stub, api, subscription)" >&2; exit 2 ;;
+esac
+# LiteLLM refuses to start without a master key. Requests use the dev keys in dev_auth.py instead.
+export LITELLM_MASTER_KEY="${LITELLM_MASTER_KEY:-sk-$(openssl rand -hex 32)}"
+export AMBIENT_STATE_DIR="${AMBIENT_STATE_DIR:-$PWD/../var/state}"
+uv run litellm --config "${CONFIG_OVERRIDE:-$CONFIG}" --port "$PORT"

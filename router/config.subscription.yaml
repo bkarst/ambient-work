@@ -1,0 +1,31 @@
+# Local proxy for harnesses signed in with a subscription instead of an API key.
+# Start with:  MODE=subscription ./dev-proxy.sh
+#
+# The harness keeps its own provider login in `Authorization`, and LiteLLM forwards it upstream, so
+# usage counts against that person's plan. The proxy identifies the caller from a separate header:
+#   ANTHROPIC_BASE_URL=http://localhost:4000
+#   ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer sk-dev-dana"
+# Do not set ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or apiKeyHelper: any of them replaces the
+# subscription login (spec § Risks and open questions: subscription-authenticated traffic).
+model_list:
+  - model_name: "claude-*"
+    litellm_params:
+      model: "anthropic/claude-*"
+
+litellm_settings:
+  callbacks: ambient_callback.ambient_work
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  custom_auth: dev_auth.user_api_key_auth
+  forward_client_headers_to_llm_api: true
+  # Codex signed in with ChatGPT. LiteLLM's normal /v1/responses route drops the caller's
+  # Authorization header, so Codex traffic uses a pass-through route that forwards the request as
+  # sent. Codex provider block: base_url = "http://localhost:4000/codex", wire_api = "responses",
+  # requires_openai_auth = true, http_headers = { "x-litellm-api-key" = "Bearer sk-dev-lee" }.
+  pass_through_endpoints:
+    - path: "/codex"
+      target: "https://chatgpt.com/backend-api/codex"
+      forward_headers: true
+      include_subpath: true
+      auth: true

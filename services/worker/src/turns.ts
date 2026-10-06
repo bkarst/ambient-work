@@ -1,0 +1,56 @@
+// Incremental parsing and turn detection (spec § Capture pipeline, steps 4–5).
+import type { HarnessAdapter } from "./adapters";
+import { hashMsg, type Msg } from "./transcript";
+
+export interface Mark {
+  count: number;
+  hash: string;
+  at: string;
+}
+
+export interface Advance {
+  /** Messages not seen in an earlier call of this conversation. */
+  fresh: Msg[];
+  mark: Mark | null;
+  /** The call is older than one already processed; it adds cost but nothing to parse. */
+  stale: boolean;
+}
+
+/**
+ * Harnesses resend the whole conversation each call, so each conversation keeps a high-water mark
+ * (message count plus a hash of the last message) and only messages past it are parsed.
+ */
+export function advance(messages: Msg[], prev: Mark | undefined, at: string): Advance {
+  if (!messages.length) return { fresh: [], mark: prev ?? null, stale: false };
+  const mark: Mark = { count: messages.length, hash: hashMsg(messages[messages.length - 1]), at };
+  if (!prev) return { fresh: messages, mark, stale: false };
+  if (messages.length >= prev.count && hashMsg(messages[prev.count - 1]) === prev.hash) {
+    return { fresh: messages.slice(prev.count), mark, stale: false };
+  }
+  if (at < prev.at) return { fresh: [], mark: prev, stale: true };
+  // The history was rewritten (compaction, rewind). Earlier messages were already parsed in their
+  // original form, so only the newest one is new.
+  return { fresh: messages.slice(-1), mark, stale: false };
+}
+
+/**
+ * A call whose newest message is user-written text, not a tool result, starts a new turn.
+ * Returns that text, or null.
+ */
+export function newTurnPrompt(messages: Msg[], fresh: Msg[], adapter: HarnessAdapter): string | null {
+  const newest = messages[messages.length - 1];
+  if (!newest || newest.role !== "user" || !fresh.includes(newest)) return null;
+  if (newest.parts.some((p) => p.type === "tool_result")) return null;
+  const text = newest.parts
+    .map((p) => (p.type === "text" ? adapter.userText(p.text) : ""))
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+  return text || null;
+}
+
+/** The title a card gets before (or without) a summary: the first prompt line, cut to 80 characters. */
+export function fallbackTitle(prompt: string): string {
+  const line = prompt.split("\n").find((l) => l.trim())?.trim() ?? "Untitled task";
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+}

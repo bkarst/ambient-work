@@ -1,0 +1,54 @@
+# Secrets and local configuration. .env holds provider API keys; .env.example is the template.
+.env
+.env.*
+!.env.example
+*.pem
+
+# Captured request and response bodies, and callback state (prompts and code from real sessions)
+/var/
+
+# Node, pnpm
+node_modules/
+.pnpm-store/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# TypeScript and Next.js build output
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+.turbo/
+
+# Python (router)
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Test output
+coverage/
+.coverage
+htmlcov/
+
+# Logs and scratch
+*.log
+*.tmp
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
+
+# Per-user agent settings (shared project rules in AGENTS.md, CLAUDE.md and .agents/ stay tracked)
+.claude/settings.local.json

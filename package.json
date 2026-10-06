@@ -1,0 +1,16 @@
+{
+  "name": "ambient-work",
+  "private": true,
+  "packageManager": "pnpm@10.18.2",
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "dev:worker": "pnpm --filter @ambient/worker dev",
+    "db:generate": "pnpm --filter @ambient/db generate",
+    "db:migrate": "pnpm --filter @ambient/db migrate",
+    "db:seed": "pnpm --filter @ambient/db seed",
+    "replay": "pnpm --filter @ambient/worker replay",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "db:reset": "pnpm --filter @ambient/db reset"
+  }
+}

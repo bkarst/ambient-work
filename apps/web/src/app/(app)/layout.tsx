@@ -1,0 +1,53 @@
+import { user } from "@ambient/db";
+import { asc, eq } from "drizzle-orm";
+import { switchDevUserAction } from "@/app/actions";
+import { LiveRefresh } from "@/components/live-refresh";
+import { AutoSubmitSelect, Nav } from "@/components/sidebar";
+import { db } from "@/lib/db";
+import { AccessError, devAuthEnabled, getViewer, type Viewer } from "@/lib/viewer";
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  let viewer: Viewer;
+  try {
+    viewer = await getViewer();
+  } catch (err) {
+    if (!(err instanceof AccessError)) throw err;
+    return (
+      <main className="mx-auto max-w-md px-6 py-24">
+        <h1 className="text-title font-semibold">Ambient Work</h1>
+        <p className="mt-2 text-muted">{err.message}.</p>
+      </main>
+    );
+  }
+  const everyone = devAuthEnabled()
+    ? await db.select({ id: user.id, name: user.name, orgRole: user.orgRole }).from(user).where(eq(user.orgId, viewer.orgId)).orderBy(asc(user.name))
+    : [];
+  return (
+    <div className="flex h-full">
+      <aside className="flex w-44 shrink-0 flex-col border-r border-line bg-surface px-3 py-4">
+        <p className="mb-4 px-2.5 text-title font-semibold tracking-tight">Ambient Work</p>
+        <Nav />
+        <div className="mt-auto px-2.5 text-meta text-muted">
+          {everyone.length > 0 ? (
+            <form action={switchDevUserAction}>
+              <label className="flex flex-col gap-1">
+                Viewing as (dev)
+                <AutoSubmitSelect name="userId" defaultValue={viewer.id} className="rounded-md border border-line bg-surface px-1.5 py-1 text-body text-ink">
+                  {everyone.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}{u.orgRole ? ` (org ${u.orgRole})` : ""}
+                    </option>
+                  ))}
+                </AutoSubmitSelect>
+              </label>
+            </form>
+          ) : (
+            <p>{viewer.name}</p>
+          )}
+        </div>
+      </aside>
+      <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+      <LiveRefresh />
+    </div>
+  );
+}

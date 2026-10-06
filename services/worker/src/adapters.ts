@@ -1,0 +1,215 @@
+// Harness adapters (spec § Harness integrations, requirement 1). Each declares how to detect its
+// harness, read session and agent ids, parse the request body, and classify auxiliary calls.
+import type { Harness } from "@ambient/db";
+import type { CallRecord } from "./record";
+import { parseAnthropicBody, parseChatBody, parseResponsesBody, sha, type Transcript } from "./transcript";
+
+export interface SessionRef {
+  sessionId: string;
+  /** True when no session header existed and the id is a fingerprint. */
+  inferred: boolean;
+  agentId: string | null;
+  parentAgentId: string | null;
+}
+
+export interface WorkContext {
+  cwd: string | null;
+  branch: string | null;
+}
+
+export interface HarnessAdapter {
+  id: Harness;
+  detect(record: CallRecord, body: unknown): boolean;
+  transcript(record: CallRecord, body: unknown): Transcript;
+  session(record: CallRecord, body: unknown, transcript: Transcript): SessionRef | null;
+  /** Calls the harness makes on its own (titles, compaction, suggestions): cost counts, turns never start. */
+  isAuxiliary(transcript: Transcript): boolean;
+  /** Text the harness injects into user messages that the user did not write. */
+  userText(text: string): string;
+  context(transcript: Transcript): WorkContext;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+const claudeCode: HarnessAdapter = {
+  id: "claude_code",
+  detect(record) {
+    const h = record.headers;
+    return (
+      "x-claude-code-session-id" in h ||
+      /^claude-(cli|code)\//i.test(h["user-agent"] ?? "") ||
+      h["x-app"] === "cli"
+    );
+  },
+  transcript: (_record, body) => parseAnthropicBody(body),
+  session(record, body) {
+    const h = record.headers;
+    let sessionId: string | null = h["x-claude-code-session-id"] ?? null;
+    if (!sessionId && isObj(body) && isObj(body.metadata) && typeof body.metadata.user_id === "string") {
+      // Older releases only carry the session inside metadata.user_id, as JSON or `…_session_<uuid>`.
+      const raw = body.metadata.user_id;
+      try {
+        const parsed = JSON.parse(raw) as Obj;
+        if (typeof parsed.session_id === "string") sessionId = parsed.session_id;
+      } catch {
+        sessionId = /session_(.+)$/.exec(raw)?.[1].match(UUID)?.[0] ?? null;
+      }
+    }
+    if (!sessionId) return null;
+    return {
+      sessionId,
+      inferred: false,
+      agentId: h["x-claude-code-agent-id"] ?? null,
+      parentAgentId: h["x-claude-code-parent-agent-id"] ?? null,
+    };
+  },
+  isAuxiliary: (t) => !t.hasTools,
+  userText(text) {
+    const stripped = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+    if (/^(<task-notification>|<local-command-|Caveat: The messages below|\[Request interrupted by user)/.test(stripped)) return "";
+    // Slash commands arrive wrapped; keep the command and its arguments.
+    const cmd = /<command-name>([\s\S]*?)<\/command-name>/.exec(stripped);
+    if (cmd) {
+      const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(stripped)?.[1] ?? "";
+      return `${cmd[1].trim()} ${args.trim()}`.trim();
+    }
+    return stripped;
+  },
+  context(t) {
+    // The environment block has moved between releases: older ones put it in the system prompt,
+    // 2.1.x sends it as a <system-reminder> in the first user message.
+    const first = t.messages[0];
+    const preamble = first?.role === "user" ? first.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n") : "";
+    const text = `${t.system}\n${preamble}`;
+    return {
+      cwd: /(?:Primary working directory|Working directory): (.+)/.exec(text)?.[1].trim() ?? null,
+      branch: /Current branch: (\S+)/.exec(text)?.[1] ?? null,
+    };
+  },
+};
+
+const codex: HarnessAdapter = {
+  id: "codex",
+  detect(record, body) {
+    const h = record.headers;
+    return (
+      "x-codex-turn-metadata" in h ||
+      /^codex[_-]/i.test(h["user-agent"] ?? "") ||
+      /^codex/i.test(h["originator"] ?? "") ||
+      (isObj(body) && isObj(body.client_metadata) && "x-codex-turn-metadata" in body.client_metadata)
+    );
+  },
+  transcript: (record, body) => (record.route?.includes("chat/completions") ? parseChatBody(body) : parseResponsesBody(body)),
+  session(record, body) {
+    const h = record.headers;
+    let sessionId: string | null = null;
+    try {
+      const meta = JSON.parse(h["x-codex-turn-metadata"] ?? "") as Obj;
+      if (typeof meta.session_id === "string") sessionId = meta.session_id;
+      else if (typeof meta.thread_id === "string") sessionId = meta.thread_id;
+    } catch {
+      // header absent or not JSON
+    }
+    sessionId ??= h["session_id"] ?? h["session-id"] ?? h["thread-id"] ?? h["conversation_id"] ?? null;
+    if (!sessionId && isObj(body) && isObj(body.client_metadata)) {
+      // 0.157 repeats the ids in the body, which survives proxies that drop unknown headers.
+      const meta = body.client_metadata;
+      sessionId = typeof meta.session_id === "string" ? meta.session_id : typeof meta.thread_id === "string" ? meta.thread_id : null;
+    }
+    return sessionId ? { sessionId, inferred: false, agentId: null, parentAgentId: null } : null;
+  },
+  isAuxiliary: (t) => !t.hasTools,
+  userText(text) {
+    return text
+      .replace(/<(environment_context|user_instructions|turn_aborted|permissions instructions)>[\s\S]*?<\/\1>/g, "")
+      .trim();
+  },
+  context(t) {
+    const all = `${t.system}\n${t.messages
+      .filter((m) => m.role === "user")
+      .flatMap((m) => m.parts)
+      .map((p) => (p.type === "text" ? p.text : ""))
+      .join("\n")}`;
+    return { cwd: /<cwd>([^<]+)<\/cwd>/.exec(all)?.[1].trim() ?? null, branch: null };
+  },
+};
+
+/** For harnesses that speak whichever wire format their provider is configured with. */
+function transcriptByRoute(record: CallRecord, body: unknown): Transcript {
+  const route = record.route ?? "";
+  if (route.includes("/messages")) return parseAnthropicBody(body);
+  if (route.includes("/responses")) return parseResponsesBody(body);
+  return parseChatBody(body);
+}
+
+const generic: HarnessAdapter = {
+  id: "other",
+  detect: () => true,
+  transcript: transcriptByRoute,
+  // Fingerprint fallback (requirement 2): harnesses resend the conversation on every call, so the key,
+  // system prompt and first user message stay stable across a session.
+  session(record, _body, t) {
+    const first = t.messages.find((m) => m.role === "user");
+    if (!first) return null;
+    const firstText = first.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n");
+    return {
+      sessionId: `fp_${sha(`${record.key_hash ?? ""}\0${sha(t.system)}\0${sha(firstText)}`).slice(0, 32)}`,
+      inferred: true,
+      agentId: null,
+      parentAgentId: null,
+    };
+  },
+  isAuxiliary: () => false,
+  userText: (text) => text.trim(),
+  context: () => ({ cwd: null, branch: null }),
+};
+
+// OpenCode 1.18 sends the same identity headers on all three wire formats; which format it speaks
+// depends on the provider block the user points at the router.
+const openCode: HarnessAdapter = {
+  id: "opencode",
+  detect(record) {
+    const h = record.headers;
+    return "x-opencode-session-id" in h || /^opencode\//i.test(h["user-agent"] ?? "");
+  },
+  transcript(record, body) {
+    const t = transcriptByRoute(record, body);
+    // Its shell tool never reports an exit code, and on the Messages format a result is flagged
+    // only when the tool itself threw. An unflagged result is therefore unknown, not a success.
+    for (const m of t.messages) for (const p of m.parts) if (p.type === "tool_result" && p.isError === false) p.isError = null;
+    return t;
+  },
+  session(record, body, t) {
+    const h = record.headers;
+    // Responses-format providers also carry the session id as the prompt cache key.
+    const cacheKey = isObj(body) && typeof body.prompt_cache_key === "string" && body.prompt_cache_key.startsWith("ses_") ? body.prompt_cache_key : null;
+    const own = h["x-opencode-session-id"] ?? cacheKey;
+    // Releases before the session header, or a proxy that drops it: fall back to the fingerprint.
+    if (!own) return generic.session(record, body, t);
+    // A subagent runs as a child session; its calls roll up into the session that spawned it.
+    const parent = h["x-opencode-parent-session-id"];
+    return parent
+      ? { sessionId: parent, inferred: false, agentId: own, parentAgentId: "main" }
+      : { sessionId: own, inferred: false, agentId: null, parentAgentId: null };
+  },
+  isAuxiliary: (t) => !t.hasTools,
+  userText(text) {
+    const stripped = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+    // `opencode run "fix the test"` re-quotes any argument that contains a space.
+    const quoted = /^"((?:[^"\\]|\\.)*)"$/s.exec(stripped);
+    return quoted ? quoted[1].replace(/\\"/g, '"') : stripped;
+  },
+  context(t) {
+    // The system prompt ends with an <env> block; it names no branch.
+    return { cwd: /^\s*Working directory: (.+)$/m.exec(t.system)?.[1].trim() ?? null, branch: null };
+  },
+};
+
+export const ADAPTERS: HarnessAdapter[] = [claudeCode, codex, openCode, generic];
+
+export function pickAdapter(record: CallRecord, body: unknown): HarnessAdapter {
+  return ADAPTERS.find((a) => a.detect(record, body)) ?? generic;
+}

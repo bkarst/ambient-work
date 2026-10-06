@@ -1,0 +1,276 @@
+// Read side of the dashboard and the REST API. Every query is scoped to what the viewer may see.
+import "server-only";
+import {
+  auditLog,
+  call,
+  session,
+  signal,
+  task,
+  taskContributor,
+  taskEvent,
+  taskLink,
+  turn,
+  user,
+  TASK_STATUSES,
+  type Harness,
+  type SignalKind,
+  type TaskStatus,
+} from "@ambient/db";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { db } from "./db";
+import { AccessError, isTeamAdmin, type Viewer } from "./viewer";
+
+export interface TaskFilters {
+  teamId?: string;
+  /** "mine" limits to tasks the viewer owns. */
+  scope?: "mine" | "team";
+  assignee?: string;
+  repo?: string;
+  harness?: Harness;
+  status?: TaskStatus;
+  q?: string;
+  /** Questions count toward cost but are hidden from the board by default. */
+  includeQuestions?: boolean;
+  since?: Date;
+}
+
+const CHIP: Partial<Record<SignalKind, string>> = {
+  test_run: "Tests passed",
+  pr_opened: "PR opened",
+  pr_merged: "PR merged",
+  push: "Pushed",
+  deploy: "Deployed",
+};
+
+/** Which rows of `task` the viewer may see: their teams, minus other people's private tasks. */
+function visibleTasks(v: Viewer): SQL {
+  const teamIds = v.teams.map((t) => t.id);
+  if (!teamIds.length) return sql`false`;
+  const adminTeams = teamIds.filter((id) => isTeamAdmin(v, id));
+  return and(
+    eq(task.orgId, v.orgId),
+    inArray(task.teamId, teamIds),
+    or(
+      eq(task.visibility, "team"),
+      eq(task.ownerId, v.id),
+      adminTeams.length ? inArray(task.teamId, adminTeams) : sql`false`,
+    ),
+  )!;
+}
+
+export type BoardTask = Awaited<ReturnType<typeof listTasks>>[number];
+
+export async function listTasks(v: Viewer, f: TaskFilters = {}) {
+  const where: (SQL | undefined)[] = [visibleTasks(v), isNull(task.archivedAt)];
+  if (f.teamId) where.push(eq(task.teamId, f.teamId));
+  if (f.scope === "mine") where.push(eq(task.ownerId, v.id));
+  if (f.assignee) where.push(eq(task.ownerId, f.assignee));
+  if (f.repo) where.push(eq(task.repo, f.repo));
+  if (f.harness) where.push(sql`${task.harnesses} @> ${JSON.stringify([f.harness])}::jsonb`);
+  if (f.status) where.push(eq(task.status, f.status));
+  if (f.q) where.push(or(ilike(task.title, `%${f.q}%`), ilike(task.key, `%${f.q}%`), ilike(task.description, `%${f.q}%`)));
+  if (!f.includeQuestions) where.push(eq(task.type, "task"));
+  if (f.since) where.push(gte(task.lastActivityAt, f.since));
+
+  const rows = await db
+    .select({ task, ownerName: user.name })
+    .from(task)
+    .leftJoin(user, eq(user.id, task.ownerId))
+    .where(and(...where))
+    .orderBy(desc(task.lastActivityAt))
+    .limit(500);
+
+  // One evidence chip per card: the signal that put it in its column.
+  const evidenceIds = rows.flatMap((r) => (r.task.status === "in_progress" || r.task.status === "planned" ? [] : r.task.evidence));
+  const kinds = evidenceIds.length
+    ? await db.select({ id: signal.id, kind: signal.kind, seq: signal.seq }).from(signal).where(inArray(signal.id, evidenceIds))
+    : [];
+  const kindOf = new Map(kinds.map((k) => [k.id, k]));
+
+  return rows.map(({ task: t, ownerName }) => {
+    const last = t.evidence.map((id) => kindOf.get(id)).filter((k) => !!k).sort((a, b) => b.seq - a.seq)[0];
+    return {
+      id: t.id,
+      key: t.key,
+      teamId: t.teamId,
+      title: t.title,
+      description: t.description,
+      status: t.status,
+      statusSource: t.statusSource,
+      locked: t.fieldLocks.status === true,
+      type: t.type,
+      origin: t.origin,
+      ownerId: t.ownerId,
+      ownerName,
+      priority: t.priority,
+      dueDate: t.dueDate,
+      repo: t.repo,
+      branch: t.branches.at(-1) ?? null,
+      harnesses: t.harnesses,
+      flags: t.flags,
+      chip: last ? (CHIP[last.kind] ?? null) : null,
+      hasSuggestion: !!t.suggestion,
+      tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
+      cost: t.reconciledCost ?? t.estimatedCost,
+      costState: t.costState,
+      visibility: t.visibility,
+      criteria: { done: t.acceptanceCriteria.filter((c) => c.done).length, total: t.acceptanceCriteria.length },
+      lastActivityAt: t.lastActivityAt.toISOString(),
+    };
+  });
+}
+
+export function groupByStatus(tasks: BoardTask[]): Record<TaskStatus, BoardTask[]> {
+  const out = Object.fromEntries(TASK_STATUSES.map((s) => [s, [] as BoardTask[]])) as Record<TaskStatus, BoardTask[]>;
+  for (const t of tasks) out[t.status].push(t);
+  return out;
+}
+
+/** Values for the board's filter chips, from what the team's tasks actually contain. */
+export async function filterOptions(v: Viewer, teamId: string) {
+  const rows = await db
+    .select({ ownerId: task.ownerId, ownerName: user.name, repo: task.repo })
+    .from(task)
+    .leftJoin(user, eq(user.id, task.ownerId))
+    .where(and(visibleTasks(v), eq(task.teamId, teamId), isNull(task.archivedAt)));
+  const assignees = new Map<string, string>();
+  const repos = new Set<string>();
+  for (const r of rows) {
+    if (r.ownerId && r.ownerName) assignees.set(r.ownerId, r.ownerName);
+    if (r.repo) repos.add(r.repo);
+  }
+  return {
+    assignees: [...assignees].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+    repos: [...repos].sort(),
+  };
+}
+
+export type TaskDetail = NonNullable<Awaited<ReturnType<typeof getTaskDetail>>>;
+
+export async function getTaskDetail(v: Viewer, key: string) {
+  const [row] = await db
+    .select({ task, ownerName: user.name })
+    .from(task)
+    .leftJoin(user, eq(user.id, task.ownerId))
+    .where(and(visibleTasks(v), eq(task.key, key.toUpperCase())));
+  if (!row) return null;
+  const t = row.task;
+  const viewerTeam = v.teams.find((x) => x.id === t.teamId);
+  if (!viewerTeam) throw new AccessError("Not your team", 404);
+
+  // Raw prompts appear only at the team's chosen visibility level.
+  const level = viewerTeam.promptVisibility;
+  const promptsVisible = level === "team" || (level === "owner" && t.ownerId === v.id);
+
+  const [signals, events, turns, contributors, links, byModel] = await Promise.all([
+    db.select().from(signal).where(eq(signal.taskId, t.id)).orderBy(asc(signal.seq)),
+    db
+      .select({ event: taskEvent, actorName: user.name })
+      .from(taskEvent)
+      .leftJoin(user, eq(user.id, taskEvent.actorId))
+      .where(eq(taskEvent.taskId, t.id))
+      .orderBy(asc(taskEvent.at)),
+    db
+      .select({ id: turn.id, sequence: turn.sequence, startedAt: turn.startedAt, prompt: turn.promptText, harness: session.harness, userName: user.name })
+      .from(turn)
+      .innerJoin(session, eq(session.id, turn.sessionId))
+      .leftJoin(user, eq(user.id, session.userId))
+      .where(eq(turn.taskId, t.id))
+      .orderBy(asc(turn.startedAt)),
+    db
+      .select({ userId: taskContributor.userId, name: user.name, calls: taskContributor.calls, tokens: taskContributor.tokens, cost: taskContributor.estimatedCost })
+      .from(taskContributor)
+      .innerJoin(user, eq(user.id, taskContributor.userId))
+      .where(eq(taskContributor.taskId, t.id))
+      .orderBy(desc(taskContributor.estimatedCost)),
+    db
+      .select({ method: taskLink.method, harness: session.harness, sessionId: session.externalSessionId, firstCallAt: session.firstCallAt, lastCallAt: session.lastCallAt, userName: user.name })
+      .from(taskLink)
+      .innerJoin(session, eq(session.id, taskLink.sessionId))
+      .leftJoin(user, eq(user.id, session.userId))
+      .where(and(eq(taskLink.taskId, t.id), isNull(taskLink.unlinkedAt)))
+      .orderBy(asc(session.firstCallAt)),
+    db
+      .select({
+        model: call.model,
+        harness: session.harness,
+        subagent: sql<boolean>`${call.agentId} is not null`,
+        calls: sql<number>`count(*)::int`,
+        tokens: sql<number>`sum(${call.inputTokens} + ${call.outputTokens} + ${call.cacheReadTokens} + ${call.cacheWriteTokens})::float8`,
+        cost: sql<number>`sum(${call.estimatedCost})::float8`,
+      })
+      .from(call)
+      .leftJoin(session, eq(session.id, call.sessionId))
+      .where(eq(call.taskId, t.id))
+      .groupBy(call.model, session.harness, sql`${call.agentId} is not null`)
+      .orderBy(desc(sql`sum(${call.estimatedCost})`)),
+  ]);
+
+  if (promptsVisible && turns.some((x) => x.prompt)) {
+    // Every view of raw prompts is written to the audit log.
+    await db.insert(auditLog).values({ orgId: v.orgId, actorId: v.id, action: "prompt.view", target: t.key });
+  }
+
+  const evidence = new Set(t.evidence);
+  return {
+    id: t.id,
+    key: t.key,
+    teamId: t.teamId,
+    title: t.title,
+    description: t.description,
+    status: t.status,
+    statusSource: t.statusSource,
+    locks: t.fieldLocks,
+    suggestion: t.suggestion,
+    flags: t.flags,
+    type: t.type,
+    origin: t.origin,
+    ownerId: t.ownerId,
+    ownerName: row.ownerName,
+    priority: t.priority,
+    dueDate: t.dueDate,
+    labels: t.labels,
+    acceptanceCriteria: t.acceptanceCriteria,
+    repo: t.repo,
+    branches: t.branches,
+    visibility: t.visibility,
+    tokens: {
+      input: t.inputTokens, output: t.outputTokens, cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
+      total: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
+    },
+    cost: t.reconciledCost ?? t.estimatedCost,
+    costState: t.costState,
+    lastActivityAt: t.lastActivityAt.toISOString(),
+    createdAt: t.createdAt.toISOString(),
+    promptsVisible,
+    promptVisibility: level,
+    signals: signals.map((s) => ({
+      id: s.id, kind: s.kind, outcome: s.outcome, partial: s.partial, at: s.at.toISOString(),
+      command: (s.details.command as string | undefined) ?? null,
+      url: (s.details.url as string | undefined) ?? null,
+      sha: (s.details.sha as string | undefined) ?? null,
+      files: (s.details.files as string[] | undefined) ?? [],
+      isEvidence: evidence.has(s.id),
+    })),
+    events: events.map(({ event: e, actorName }) => ({
+      id: e.id, kind: e.kind, field: e.field, from: e.from, to: e.to, source: e.source, actorName, at: e.at.toISOString(),
+    })),
+    turns: turns.map((x) => ({
+      id: x.id, sequence: x.sequence, at: x.startedAt.toISOString(), harness: x.harness, userName: x.userName,
+      prompt: promptsVisible ? x.prompt : null,
+    })),
+    contributors,
+    sessions: links.map((l) => ({ ...l, firstCallAt: l.firstCallAt.toISOString(), lastCallAt: l.lastCallAt.toISOString() })),
+    costBreakdown: byModel,
+  };
+}
+
+/** People who can own tasks in a team, for the assignee pickers. */
+export async function teamMembers(v: Viewer, teamId: string) {
+  if (!v.teams.some((t) => t.id === teamId)) return [];
+  return db
+    .select({ id: user.id, name: user.name })
+    .from(user)
+    .where(and(eq(user.orgId, v.orgId), isNull(user.disabledAt), sql`${user.id} in (select user_id from membership where team_id = ${teamId})`))
+    .orderBy(asc(user.name));
+}
