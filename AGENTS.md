@@ -13,7 +13,7 @@ The product spec is `spec/ambient-work-spec.md`; code comments cite its sections
 | `packages/redaction/` | The redaction rules and their test vectors, as data. Loaded by the callback and the worker, and by the dashboard (through the worker's `redact.ts`) to mask hook events |
 | `apps/web/` | Next.js dashboard and REST API (has its own `AGENTS.md`; read the bundled Next docs before editing) |
 | `installer/` | `connect.py`, the install command developers run: one dependency-free Python 3 file the dashboard serves at `/install/connect.py`. With `--hooks-only` it copies itself to `~/.claude/hooks/` and becomes the hook forwarder (`connect.py hook`); with `--key` it points OpenCode at the router and writes OpenCode's plugin (`OPENCODE_PLUGIN`). It must keep running on Python 3.8 with the standard library only |
-| `compose.yaml` (+ `.api`, `.stub`), `Dockerfile`, `router/Dockerfile`, `deploy/` | The stack as containers, the Prometheus config and alert rules, and a smoke test |
+| `compose.yaml` (+ `.api`, `.stub`), `Dockerfile`, `router/Dockerfile`, `deploy/` | The stack as containers, the Prometheus config and alert rules, and a smoke test. `deploy/ambient-work` (`pnpm service`) runs the same three processes on a developer's Mac as launchd agents instead; it is plain Python 3.8 with the standard library, like `connect.py` |
 
 Data flow: harness → LiteLLM proxy → callback → Redis Stream `ambient:calls` → worker → Postgres → web (live over SSE via Postgres NOTIFY). Sessions that cannot be routed (remote control): Claude Code hooks → forwarder → `POST /api/v1/hooks` → `hook_event` → worker (`hooks.ts`) → the same tables.
 
@@ -31,7 +31,9 @@ MODE=api router/dev-proxy.sh            # real providers on API keys; muse-* is 
 pnpm replay --via-proxy http://localhost:4000   # same sessions through the real proxy
 pnpm test && pnpm typecheck && (cd router && uv run pytest)   # pnpm test runs the worker's and the dashboard's tests
 python3 -m unittest discover installer/tests   # the install command, against a made-up home directory
+python3 -m unittest discover deploy/tests      # pnpm service's parsing and status, without launchd
 pnpm kill-switch [on|off]           # cost capture only: no sessions, tasks, summaries or stored bodies
+pnpm service start|status|logs|restart|stop   # macOS: proxy, worker and dashboard as launchd agents, up at login and restarted when they stop, plus a menu bar icon
 docker compose -f compose.yaml -f compose.stub.yaml up --build && deploy/smoke.sh   # the whole stack on a stub provider
 OPENCODE_VERSION=latest deploy/compat-opencode.sh   # the weekly compatibility run: newest OpenCode through the router on the stub provider
 ```

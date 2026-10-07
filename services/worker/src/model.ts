@@ -23,7 +23,8 @@ export interface ModelReply {
 
 /** One chat completion. Throws on a transport or HTTP error; the caller decides what a failure means. */
 export async function chatCompletion(cfg: ModelConfig, req: ModelRequest): Promise<ModelReply> {
-  const effort = cfg.reasoningEffort ?? "none";
+  // Muse rejects "none"; its lowest setting is "minimal".
+  const effort = cfg.reasoningEffort ?? (req.model.startsWith("muse-") ? "minimal" : "none");
   const res = await (cfg.fetch ?? fetch)(`${cfg.proxyUrl.replace(/\/$/, "")}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${cfg.apiKey}` },

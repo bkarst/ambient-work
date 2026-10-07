@@ -32,15 +32,17 @@ To point a real harness at the dev proxy, use one of the dev keys in `router/dev
 
 ### Summaries from a real model
 
-Without a summarizer model, cards keep their first prompt as the title. To turn summaries on against
-the free OpenRouter model the dev proxy routes (any model asked for as `openrouter/<name>`):
+Without the proxy and the system key, cards keep their first prompt as the title. With them, the
+summarizer uses `muse-spark-1.3-contributor` unless `AMBIENT_SUMMARIZER_MODEL` names another model:
 
 ```sh
-MODE=api router/dev-proxy.sh         # needs OPEN_ROUTER_API_KEY in .env
-set -a; . ./.env; set +a
-AMBIENT_PROXY_URL=http://localhost:4000 AMBIENT_SYSTEM_KEY=sk-dev-system \
-AMBIENT_SUMMARIZER_MODEL="openrouter/$OPEN_ROUTER_MODEL_STRING" pnpm dev:worker
+MODE=api router/dev-proxy.sh         # needs MUSE_API_KEY in .env
+AMBIENT_PROXY_URL=http://localhost:4000 AMBIENT_SYSTEM_KEY=sk-dev-system pnpm dev:worker
 ```
+
+Any model the dev proxy routes will do, such as the free OpenRouter model (`openrouter/<name>`, with
+`OPEN_ROUTER_API_KEY`): add `AMBIENT_SUMMARIZER_MODEL="openrouter/$OPEN_ROUTER_MODEL_STRING"` after
+`set -a; . ./.env; set +a`.
 
 The summarizer's own calls come back through the callback like any other. The worker records them as
 overhead (`call.overhead`), with no session or task, but only under the system key: `sk-dev-system`
@@ -87,6 +89,35 @@ install command keeps them. Avoid providers that speak Chat Completions
 (`@ai-sdk/openai-compatible`): OpenCode sends no cache hints there, and the same work costs several
 times more. The Setup page says when that happens, and which OpenCode release each session ran.
 `deploy/compat-opencode.sh` checks the newest OpenCode release against the router every week.
+
+## Keep it running on a Mac
+
+Harnesses the install command pointed at the router stop working while the proxy is down, so on a
+Mac you develop on, let launchd run the proxy, the worker and the dashboard. They start now, at every
+login, and again whenever one stops:
+
+```sh
+pnpm service start                 # on, now and at every login; the proxy in subscription mode (--mode api|stub)
+pnpm service status                # what runs, whether it answers, what is waiting
+pnpm service logs worker -f        # follow a log; all of them are in ~/Library/Logs/ambient-work/
+pnpm service restart worker        # pick up a change to the worker or the proxy; the dashboard reloads on its own
+pnpm service stop                  # off, now and at login
+```
+
+It needs the setup above done once (`.env`, `pnpm install`, `uv sync`, the database), and Postgres
+and Redis started at login by something else, such as `brew services start postgresql@15` and
+`brew services start redis`. The worker waits for them and applies migrations each time it starts.
+The agents run this checkout as it is on disk; to work on the worker with file watching,
+`pnpm service stop worker` and run `pnpm dev:worker` as usual. `start` records the PATH and the
+architecture node runs as in your shell (x86_64 in a terminal under Rosetta), so the agents load the
+same tools and native modules; run it again after changing either. macOS reports the agents as
+background items the first time, under System Settings, General, Login Items & Extensions.
+
+`start` also puts an icon in the menu bar, built on the spot from `deploy/menu-bar.swift` (it needs
+the Xcode Command Line Tools). Its menu opens the dashboard, shows each part's state from
+`pnpm service status --json`, and restarts the services or opens their logs. The icon turns into a
+warning while something is down. `pnpm service stop menu` removes just the icon, and
+`pnpm service start menu` brings it back.
 
 ## Run it as a service
 

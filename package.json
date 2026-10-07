@@ -12,6 +12,7 @@
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "db:reset": "pnpm --filter @ambient/db reset",
-    "kill-switch": "pnpm --filter @ambient/db kill-switch"
+    "kill-switch": "pnpm --filter @ambient/db kill-switch",
+    "service": "deploy/ambient-work"
   }
 }

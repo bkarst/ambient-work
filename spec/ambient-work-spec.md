@@ -967,7 +967,8 @@ The biggest risk is trust: if statuses are wrong or developers feel watched, the
 - [ ] When do we offer a hosted version, if ever, given the sensitivity of the data?
 - [ ] How should shared or paired sessions be attributed when two people drive one agent?
 - [ ] Do per-person cost views need an org-level opt-in for regions where works councils review monitoring tools?
-- [ ] Which summarizer model is the default, and must a self-hosted model be supported at launch?
+- [x] Which summarizer model is the default? **Decided Oct 7, 2026:** `muse-spark-1.3-contributor`, through the proxy on the org's `MUSE_API_KEY`. The org's own choice (`org.summarizer_model`) and `AMBIENT_SUMMARIZER_MODEL` take its place.
+- [ ] Must a self-hosted summarizer model be supported at launch?
 
 ## Sources
 

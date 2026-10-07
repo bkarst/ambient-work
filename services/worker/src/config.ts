@@ -38,10 +38,11 @@ export interface ModelConfig {
   proxyUrl: string;
   apiKey: string;
   /** Fallback when the org has not chosen a model. */
-  model: string | null;
+  model: string;
   /**
-   * Sent as `reasoning_effort`; "none" unless set, and an empty string leaves the parameter out.
-   * A reasoning model otherwise spends the whole output limit thinking and the summary comes back cut off.
+   * Sent as `reasoning_effort`; unless set, "none" ("minimal" for Muse, which rejects "none"), and an
+   * empty string leaves the parameter out. A reasoning model otherwise spends the whole output limit
+   * thinking and the summary comes back cut off.
    */
   reasoningEffort?: string;
   fetch?: typeof fetch;
@@ -70,6 +71,8 @@ export interface Config {
 export const DEFAULT_STREAM = "ambient:calls";
 export const DEFAULT_SYSTEM_USER_ID = "ambient-work-system";
 export const DEFAULT_ENROLLMENT_USER_ID = "ambient-work-enrollment";
+/** The summarizer's model when neither the org nor AMBIENT_SUMMARIZER_MODEL names one, as the proxy names it. */
+export const DEFAULT_SUMMARIZER_MODEL = "muse-spark-1.3-contributor";
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = schema.parse(env);
@@ -88,7 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     enrollmentUserId: e.AMBIENT_ENROLLMENT_USER_ID ?? DEFAULT_ENROLLMENT_USER_ID,
     model:
       e.AMBIENT_PROXY_URL && e.AMBIENT_SYSTEM_KEY
-        ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? null, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
+        ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? DEFAULT_SUMMARIZER_MODEL, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
         : null,
     priceMapUrl: e.AMBIENT_PROXY_URL ? `${e.AMBIENT_PROXY_URL.replace(/\/+$/, "")}/public/litellm_model_cost_map` : null,
   };

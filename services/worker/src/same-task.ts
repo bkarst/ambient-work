@@ -63,8 +63,7 @@ export async function sameTaskHint(db: Db, adapter: HarnessAdapter, transcript: 
 
   if (text.split(/\s+/).length < SHORT_PROMPT_WORDS) return { prompt: text, taskId: s.currentTaskId, verdict: "continue" };
 
-  const model = o.model ?? cfg.model;
-  if (!model) return null;
+  const model = o.model || cfg.model;
   const recent = await db
     .select({ prompt: turn.promptText })
     .from(turn)

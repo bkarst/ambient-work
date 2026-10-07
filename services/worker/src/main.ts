@@ -68,7 +68,7 @@ if (!drain) {
 }
 
 console.log(
-  `[worker] consuming ${config.stream}; summarizer ${config.model ? "on" : "off (first-prompt titles)"}; segmentation by ${config.model?.model ? "prompt meaning" : "branch and timing"}; payloads ${storage.vault ? "stored" : "not stored"}`,
+  `[worker] consuming ${config.stream}; summarizer ${config.model ? "on" : "off (first-prompt titles)"}; segmentation by ${config.model ? "prompt meaning" : "branch and timing"}; payloads ${storage.vault ? "stored" : "not stored"}`,
 );
 const stats = await runConsumer(db, redis, {
   stream: config.stream, signal: abort.signal, drain, storage, systemUserId: config.systemUserId, enrollmentUserId: config.enrollmentUserId, keepStaged: config.keepStaged,

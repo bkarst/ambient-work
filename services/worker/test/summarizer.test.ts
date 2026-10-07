@@ -36,6 +36,17 @@ describe("summarizer", () => {
     expect(sent.length).toBeLessThan(12_000);
   });
 
+  it("asks Muse for its lowest reasoning setting, since it rejects none", async () => {
+    await replay(db, flakyLoginTest());
+    const t = await taskByKey(db, "PAY-2");
+    let sent = "";
+    await summarizeTask(db, { ...cfg(async (_url, init) => {
+      sent = String(init!.body);
+      return reply('{"title":"Fix flaky login test","description":"Froze the clock.","keywords":["login"]}');
+    }), model: "muse-spark-1.3-contributor" }, t.id);
+    expect(JSON.parse(sent)).toMatchObject({ model: "muse-spark-1.3-contributor", reasoning_effort: "minimal" });
+  });
+
   it("retries invalid output once, then keeps the previous title", async () => {
     await replay(db, orderHistory());
     const [t] = await db.select().from(task).where(eq(task.origin, "auto"));

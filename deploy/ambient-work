@@ -1,0 +1,844 @@
+#!/usr/bin/env python3
+"""Keeps Ambient Work running in the background on a Mac.
+
+    pnpm service start [part...] [--mode subscription|api|stub]   on, now and at every login
+    pnpm service status                                             what runs, whether it answers, what waits
+    pnpm service logs [part...] [-f]                                the end of each log, or follow them
+    pnpm service restart [part...]                                  pick up a change to the worker or the proxy
+    pnpm service stop [part...]                                     off, now and at login
+
+The parts are the proxy (router/dev-proxy.sh on :4000, in subscription mode unless --mode says
+otherwise), the worker, the dashboard (on :4100), and for start and stop the menu bar item: an icon
+with a link to the dashboard and each part's state, built from menu-bar.swift with the Xcode Command
+Line Tools. Each becomes a launchd agent in ~/Library/LaunchAgents that starts at login and again
+whenever it stops. The agents run this file (`run <part>`) from the checkout it is in, so they run
+the working tree as it is on disk: the dashboard reloads on save, and the worker and the proxy pick
+changes up on `restart`. The worker applies migrations each time it starts.
+
+Postgres and Redis are not started here. Run them however suits the machine, as long as they also
+start at login (with Homebrew: `brew services start postgresql@15` and `brew services start redis`).
+The worker waits for them. Logs go to ~/Library/Logs/ambient-work/.
+
+`start` records the PATH it is run with and the architecture node runs as, so the agents find the
+same node, pnpm and uv and load the same native modules. Run it again after changing either. Needs
+Python 3.8 or later and nothing else.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+SCRIPT = Path(__file__).resolve()
+REPO = SCRIPT.parent.parent
+PARTS = ("proxy", "worker", "web")
+MODES = ("subscription", "api", "stub")
+# Where the proxy and the dashboard listen: dev-proxy.sh's default port, and apps/web's dev script.
+PORTS = {"proxy": 4000, "web": 4100}
+# What each answers on once it is up: the proxy's own health check, and the dashboard's front page.
+HEALTH = {"proxy": "/health/liveliness", "web": "/"}
+AGENTS = Path.home() / "Library" / "LaunchAgents"
+LOGS = Path.home() / "Library" / "Logs" / "ambient-work"
+# A log past this size is set aside (as <part>.log.1) the next time its part starts.
+LOG_LIMIT = 10 * 1024 * 1024
+# Written at the top of each run of a part, so its own lines can be told from the last run's.
+BANNER = "[service] starting "
+# The worker's consumer group (services/worker/src/consumer.ts).
+GROUP = "ambient-workers"
+# Where the Claude Code hook forwarder keeps events until the dashboard has them (installer/connect.py).
+FORWARDER = Path.home() / ".ambient-work"
+# The menu bar item: an agent of its own, built from menu-bar.swift on this Mac.
+MENU = "menu"
+MENU_SOURCE = REPO / "deploy" / "menu-bar.swift"
+APP = Path.home() / "Library" / "Application Support" / "ambient-work" / "Ambient Work.app"
+MENU_BINARY = APP / "Contents" / "MacOS" / "Ambient Work"
+# Node's names for the architectures (process.arch), and what `arch` calls them.
+ARCH = {"x64": "x86_64", "arm64": "arm64"}
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+Address = Union[Tuple[str, int], str]
+
+
+class Problem(Exception):
+    """Something the person has to fix. Printed as it is, without a traceback."""
+
+
+class RedisError(Exception):
+    pass
+
+
+def label(part: str) -> str:
+    return f"ambient-work.{part}"
+
+
+def domain() -> str:
+    """launchd's domain for this user's login session, where the agents load."""
+    return f"gui/{os.getuid()}"
+
+
+def target(part: str) -> str:
+    return f"{domain()}/{label(part)}"
+
+
+def plist_path(part: str) -> Path:
+    return AGENTS / f"{label(part)}.plist"
+
+
+def log_path(part: str) -> Path:
+    return LOGS / f"{part}.log"
+
+
+def url(part: str, path: str = "") -> str:
+    return f"http://localhost:{PORTS[part]}{path}"
+
+
+def command(part: str) -> List[str]:
+    if part == "proxy":
+        return ["/bin/bash", str(REPO / "router" / "dev-proxy.sh")]
+    if part == "worker":
+        return ["pnpm", "--filter", "@ambient/worker", "start"]
+    return ["pnpm", "dev:web"]
+
+
+# -- the repo's .env and what it points at ------------------------------------------------------
+
+
+def dotenv() -> Dict[str, str]:
+    """The repo's .env, read the way the shell that dev-proxy.sh sources it with would, near enough."""
+    values: Dict[str, str] = {}
+    try:
+        text = (REPO / ".env").read_text(encoding="utf-8")
+    except OSError:
+        return values
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, value = line.partition("=")
+        if not sep or line.startswith("#"):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        else:
+            value = value.split(" #", 1)[0].rstrip()
+        values[key.strip()] = value
+    return values
+
+
+def postgres_address(env: Dict[str, str]) -> Address:
+    parsed = urllib.parse.urlparse(env.get("AMBIENT_DATABASE_URL") or "postgres://localhost:5432/ambient_work")
+    port = parsed.port or 5432
+    host = parsed.hostname or urllib.parse.parse_qs(parsed.query).get("host", [""])[0]
+    # No host, or a directory, means a local socket, as libpq has it.
+    if not host or host.startswith("/"):
+        return f"{host or '/tmp'}/.s.PGSQL.{port}"
+    return (host, port)
+
+
+def redis_url(env: Dict[str, str]) -> urllib.parse.ParseResult:
+    return urllib.parse.urlparse(env.get("AMBIENT_REDIS_URL") or "redis://localhost:6379")
+
+
+def redis_address(env: Dict[str, str]) -> Address:
+    parsed = redis_url(env)
+    return (parsed.hostname or "localhost", parsed.port or 6379)
+
+
+def shown(address: Address) -> str:
+    return address if isinstance(address, str) else f"{address[0]}:{address[1]}"
+
+
+def connect(address: Address, timeout: float = 2) -> socket.socket:
+    if isinstance(address, tuple):
+        return socket.create_connection(address, timeout=timeout)
+    sock = socket.socket(socket.AF_UNIX)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(address)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def reachable(address: Address) -> bool:
+    try:
+        connect(address).close()
+        return True
+    except OSError:
+        return False
+
+
+def redis(env: Dict[str, str], *commands: List[str]) -> List[Any]:
+    """Sends commands to Redis and returns their replies; an error reply comes back as a RedisError."""
+    parsed = redis_url(env)
+    setup = []
+    if parsed.password:
+        setup.append(["AUTH"] + ([urllib.parse.unquote(parsed.username)] if parsed.username else []) + [urllib.parse.unquote(parsed.password)])
+    if parsed.path.strip("/"):
+        setup.append(["SELECT", parsed.path.strip("/")])
+    sent = setup + list(commands)
+    sock = connect(redis_address(env))
+    if parsed.scheme == "rediss":
+        sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parsed.hostname)
+    with sock, sock.makefile("rb") as replies:
+        sock.sendall(b"".join(encode(args) for args in sent))
+        results = [read_reply(replies) for _ in sent]
+    for result in results[: len(setup)]:
+        if isinstance(result, RedisError):
+            raise result
+    return results[len(setup):]
+
+
+def encode(args: List[str]) -> bytes:
+    parts = [b"*%d\r\n" % len(args)]
+    for arg in args:
+        data = str(arg).encode()
+        parts.append(b"$%d\r\n%s\r\n" % (len(data), data))
+    return b"".join(parts)
+
+
+def read_reply(replies: Any) -> Any:
+    line = replies.readline()
+    if not line:
+        raise OSError("Redis closed the connection")
+    kind, rest = line[:1], line[1:].rstrip(b"\r\n")
+    if kind == b"+":
+        return rest.decode()
+    if kind == b"-":
+        return RedisError(rest.decode())
+    if kind == b":":
+        return int(rest)
+    if kind == b"$":
+        n = int(rest)
+        return None if n < 0 else replies.read(n + 2)[:-2].decode("utf-8", "replace")
+    if kind == b"*":
+        n = int(rest)
+        return None if n < 0 else [read_reply(replies) for _ in range(n)]
+    raise OSError(f"unexpected reply from Redis: {line!r}")
+
+
+def waiting(env: Dict[str, str]) -> Tuple[int, int]:
+    """Call records the worker has not finished with, and those it set aside after repeated failures."""
+    stream = env.get("AMBIENT_STREAM") or "ambient:calls"
+    groups, length, dead = redis(env, ["XINFO", "GROUPS", stream], ["XLEN", stream], ["XLEN", f"{stream}:dead"])
+    count = lambda reply: reply if isinstance(reply, int) else 0  # noqa: E731
+    for group in groups if isinstance(groups, list) else []:
+        info = dict(zip(group[::2], group[1::2]))
+        if info.get("name") == GROUP:
+            # Counted as the worker's own metric counts it (metrics.ts): delivered and not yet
+            # acknowledged, plus not yet delivered.
+            return count(info.get("pending")) + count(info.get("lag")), count(dead)
+    return count(length), count(dead)
+
+
+# -- launchd --------------------------------------------------------------------------------------
+
+
+def launchctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True)
+
+
+def job(part: str) -> Optional[Dict[str, str]]:
+    """What launchd reports for a part's agent (state, pid, runs, last exit code), or None if it is not loaded."""
+    out = launchctl("print", target(part))
+    if out.returncode:
+        return None
+    return dict(re.findall(r"^\t(state|pid|runs|last exit code) = (.*)$", out.stdout, re.M))
+
+
+def installed(part: str) -> Optional[Dict[str, Any]]:
+    try:
+        with open(plist_path(part), "rb") as f:
+            return plistlib.load(f)
+    except (OSError, plistlib.InvalidFileException):
+        return None
+
+
+def loaded_as(part: str, data: bytes) -> bool:
+    """Whether a part's agent is loaded, from a plist that already says exactly this."""
+    return job(part) is not None and plist_path(part).exists() and plist_path(part).read_bytes() == data
+
+
+def installed_mode() -> Optional[str]:
+    spec = installed("proxy")
+    return spec.get("EnvironmentVariables", {}).get("MODE") if spec else None
+
+
+def agent_path() -> str:
+    """The PATH for the agents: where this shell finds the tools first, then the rest of its PATH.
+
+    The tools' directories are resolved, since some version managers (fnm, for one) put a per-shell
+    link on the PATH that is gone after a restart. Directories pnpm adds while running a script
+    (node_modules/.bin) are left out.
+    """
+    dirs = []
+    for tool in ("node", "pnpm", "uv", "python3"):
+        found = shutil.which(tool)
+        if found:
+            dirs.append(os.path.realpath(os.path.dirname(found)))
+    dirs += os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    kept: List[str] = []
+    for d in dirs:
+        if d and d not in kept and "/node_modules/" not in d + "/" and os.path.isdir(d):
+            kept.append(d)
+    return os.pathsep.join(kept)
+
+
+def apple_silicon() -> bool:
+    return subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True).stdout.strip() == "1"
+
+
+def node_arch() -> Optional[str]:
+    """The architecture node runs as from this shell, as node names it, on a Mac that has a choice.
+
+    On Apple Silicon a terminal under Rosetta runs a universal node as x86_64, so pnpm installs the
+    x86_64 builds of native modules (esbuild, lightningcss); launchd would start the same node as
+    arm64, and those modules would not load. The agents therefore run as this shell does.
+    """
+    if not apple_silicon():
+        return None
+    node = shutil.which("node")
+    arch = subprocess.run([node, "-p", "process.arch"], capture_output=True, text=True).stdout.strip() if node else ""
+    return arch if arch in ARCH else None
+
+
+def agent_plist(part: str, mode: str) -> bytes:
+    env = {"PATH": agent_path()}
+    if part == "proxy":
+        env["MODE"] = mode
+    arch = node_arch()
+    spec: Dict[str, Any] = {
+        "Label": label(part),
+        "ProgramArguments": [str(SCRIPT), "run", part] + (["--arch", ARCH[arch]] if arch else []),
+        "WorkingDirectory": str(REPO),
+        "EnvironmentVariables": env,
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(log_path(part)),
+        "StandardErrorPath": str(log_path(part)),
+        # launchd's default of 256 open files is too few for the dashboard's file watching and the
+        # proxy's connections.
+        "SoftResourceLimits": {"NumberOfFiles": 10240},
+    }
+    if part != "worker":
+        # Without this launchd throttles the job, and the proxy is on the path of every model request.
+        spec["ProcessType"] = "Interactive"
+    return plistlib.dumps(spec)
+
+
+def load(part: str, data: bytes) -> None:
+    unload(part)
+    AGENTS.mkdir(parents=True, exist_ok=True)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    plist_path(part).write_bytes(data)
+    # Undoes a `launchctl disable`, which would otherwise keep it from loading at all.
+    launchctl("enable", target(part))
+    out = launchctl("bootstrap", domain(), str(plist_path(part)))
+    # launchd can take a moment to let go of a job it has just stopped.
+    for _ in range(20):
+        if out.returncode == 0 or job(part) is not None:
+            return
+        time.sleep(0.5)
+        out = launchctl("bootstrap", domain(), str(plist_path(part)))
+    raise Problem(
+        f"launchd would not start the {part}: {(out.stderr or out.stdout).strip()}\n"
+        "If background items are turned off for it, turn ambient-work back on in System Settings, "
+        "General, Login Items & Extensions. Over SSH, sign in at the Mac first: agents run in a login session."
+    )
+
+
+def unload(part: str) -> None:
+    if job(part) is None:
+        return
+    launchctl("bootout", target(part))
+    deadline = time.monotonic() + 30
+    while job(part) is not None and time.monotonic() < deadline:
+        time.sleep(0.3)
+
+
+# -- the menu bar item ----------------------------------------------------------------------------
+
+
+def build_menu() -> Optional[bool]:
+    """Builds the menu bar item from menu-bar.swift unless it is up to date: True if it built it, False
+    if it was already built, None if it cannot be built here, having said why."""
+    if MENU_BINARY.exists() and MENU_BINARY.stat().st_mtime >= MENU_SOURCE.stat().st_mtime:
+        return False
+    # Without the Command Line Tools, xcrun would only offer to install them.
+    if subprocess.run(["xcode-select", "-p"], capture_output=True).returncode:
+        print("No menu bar item: building it needs the Xcode Command Line Tools (xcode-select --install).")
+        return None
+    MENU_BINARY.parent.mkdir(parents=True, exist_ok=True)
+    info = {
+        "CFBundleExecutable": MENU_BINARY.name,
+        "CFBundleIdentifier": "ambient-work.menu-bar",
+        "CFBundleName": "Ambient Work",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1",
+        # In the menu bar only: no Dock icon, no app menu.
+        "LSUIElement": True,
+    }
+    (APP / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+    # Native on Apple Silicon even from a terminal under Rosetta: it runs all day, and needs no node modules.
+    arch_flags = ["-target", "arm64-apple-macos11"] if apple_silicon() else []
+    out = subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", *arch_flags, "-o", str(MENU_BINARY), str(MENU_SOURCE)], capture_output=True, text=True)
+    if out.returncode:
+        print(f"No menu bar item: it did not build.\n{(out.stderr or out.stdout).strip()[-2000:]}", file=sys.stderr)
+        return None
+    # Signs the bundle as a whole (ad hoc), so macOS takes Info.plist as the app's own.
+    subprocess.run(["codesign", "--force", "--sign", "-", str(APP)], capture_output=True)
+    return True
+
+
+def menu_plist() -> bytes:
+    return plistlib.dumps({
+        "Label": label(MENU),
+        # It shows `status --json` from this script, and restarts through it.
+        "ProgramArguments": [str(MENU_BINARY), str(SCRIPT)],
+        "EnvironmentVariables": {"PATH": agent_path()},
+        "RunAtLoad": True,
+        # Quit from its menu, it stays closed until the next login; after a crash it comes back.
+        "KeepAlive": {"SuccessfulExit": False},
+        "LimitLoadToSessionType": "Aqua",
+        "ProcessType": "Interactive",
+        "StandardOutPath": str(log_path(MENU)),
+        "StandardErrorPath": str(log_path(MENU)),
+    })
+
+
+def start_menu() -> None:
+    built = build_menu()
+    if built is None:
+        return
+    data = menu_plist()
+    if not loaded_as(MENU, data):
+        load(MENU, data)
+    elif built or "pid" not in (job(MENU) or {}):
+        launchctl("kickstart", "-k", target(MENU))
+
+
+# -- what is running ------------------------------------------------------------------------------
+
+
+def listener(port: int) -> Optional[str]:
+    """The process listening on a port on this machine, as `name (pid N)`, or None."""
+    out = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"], capture_output=True, text=True).stdout
+    pid = re.search(r"^p(\d+)$", out, re.M)
+    name = re.search(r"^c(.+)$", out, re.M)
+    return f"{name.group(1) if name else 'a process'} (pid {pid.group(1)})" if pid else None
+
+
+def http_status(address: str, timeout: float) -> Union[int, str, None]:
+    """The HTTP status a URL answers with, without following redirects; "timeout"; or None if nothing listens."""
+
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay)
+    try:
+        with opener.open(address, timeout=timeout) as response:
+            return response.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (socket.timeout, TimeoutError):
+        return "timeout"
+    except urllib.error.URLError as e:
+        return "timeout" if isinstance(e.reason, (socket.timeout, TimeoutError)) else None
+    except OSError:
+        return None
+
+
+def this_run(part: str, pid: Optional[str] = None) -> List[str]:
+    """The lines a part has logged in its latest run, or in the run with that pid (none until it has started).
+
+    A run keeps its pid from the banner on, since `run` becomes the part rather than starting it.
+    """
+    try:
+        with open(log_path(part), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 65536))
+            lines = [ANSI.sub("", line) for line in f.read().decode("utf-8", "replace").splitlines()]
+    except OSError:
+        return []
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].startswith(BANNER):
+            return lines[i + 1:] if pid is None or f"(pid {pid})" in lines[i] else []
+    # No banner this far back: all of it is from the latest run.
+    return lines
+
+
+def last_line(part: str, prefix: str = "", pid: Optional[str] = None) -> str:
+    return next((line.strip() for line in reversed(this_run(part, pid)) if line.strip() and line.startswith(prefix)), "")
+
+
+def worker_ready(pid: str) -> str:
+    """The line the worker's run with that pid logged once it was ready (main.ts), or "" until then."""
+    return last_line("worker", "[worker]", pid)
+
+
+def answering(part: str) -> bool:
+    """Whether a part is doing its job: the proxy passes its health check, the dashboard answers, the worker has said it is ready."""
+    state = job(part)
+    if not state or "pid" not in state:
+        return False
+    if part == "proxy":
+        return http_status(url(part, HEALTH[part]), 2) == 200
+    if part == "web":
+        # The first request compiles the page, which takes a while.
+        return isinstance(http_status(url(part, HEALTH[part]), 30), int)
+    return bool(worker_ready(state["pid"]))
+
+
+def uptime(pid: str) -> str:
+    elapsed = subprocess.run(["ps", "-o", "etime=", "-p", pid], capture_output=True, text=True).stdout.strip()
+    m = re.match(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$", elapsed)
+    if not m:
+        return ""
+    days, hours, minutes, seconds = (int(x or 0) for x in m.groups())
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m" if minutes else f"{seconds}s"
+
+
+class Paint:
+    def __init__(self) -> None:
+        self.on = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+    def __call__(self, text: str, color: str) -> str:
+        codes = {"green": "32", "red": "31", "yellow": "33", "dim": "2"}
+        return f"\x1b[{codes[color]}m{text}\x1b[0m" if self.on else text
+
+
+def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """A row for each part, then Postgres, Redis, the hook forwarder and the menu bar item: its state, a
+    level (green, yellow or red), a detail, and for a part in trouble a note from its log."""
+    env = dotenv()
+    rows: List[Dict[str, str]] = []
+
+    def row(name: str, state: str, level: str, detail: str = "", note: str = "") -> None:
+        rows.append({"name": name, "state": state, "level": level, "detail": detail, "note": note})
+
+    for part in PARTS:
+        state = job(part)
+        port = PORTS.get(part)
+        if not state:
+            if specs[part]:
+                row(part, "not loaded", "red", "pnpm service start loads it again")
+            else:
+                holder = listener(port) if port else None
+                row(part, "off", "red", f":{port} is taken by {holder}, not by this service" if holder else "")
+            continue
+        if "pid" not in state:
+            row(part, "restarting", "yellow", f"last exit {state.get('last exit code', '?')}", last_line(part))
+            continue
+        pid = state["pid"]
+        running = f"running {uptime(pid)}".strip()
+        if part == "worker":
+            ready = worker_ready(pid)
+            row(part, running, "green" if ready else "yellow", ready or "starting", "" if ready else last_line(part, pid=pid))
+            continue
+        answer = http_status(url(part, HEALTH[part]), 3)
+        if answer == 200 or (part == "web" and isinstance(answer, int) and answer < 500):
+            row(part, running, "green", f"answers at {url(part)}")
+            continue
+        if answer is None:
+            detail = f"not listening on :{port} yet"
+        elif answer == "timeout":
+            detail = f"slow to answer on :{port} (still compiling?)"
+        else:
+            detail = f"answered {answer}"
+        row(part, running, "yellow", detail, last_line(part, pid=pid))
+
+    pg = postgres_address(env)
+    if reachable(pg):
+        row("postgres", "up", "green", shown(pg))
+    else:
+        row("postgres", "down", "red", f"nothing answers at {shown(pg)}; the worker waits for it")
+    rd = redis_address(env)
+    try:
+        undone, dead = waiting(env)
+        detail = f"{shown(rd)}, {undone} call record{'' if undone == 1 else 's'} waiting for the worker" + (f", {dead} set aside" if dead else "")
+        row("redis", "up", "green", detail)
+    except (OSError, RedisError) as e:
+        row("redis", "down", "red", f"{shown(rd)}: {e}" if reachable(rd) else f"nothing answers at {shown(rd)}")
+
+    if (FORWARDER / "hooks.json").exists():
+        try:
+            queued = sum(1 for line in (FORWARDER / "outbox.jsonl").read_text(encoding="utf-8").splitlines() if line.strip())
+        except OSError:
+            queued = 0
+        if queued:
+            row("hooks", f"{queued} waiting", "yellow", "Claude Code events kept here until the dashboard answers")
+        else:
+            row("hooks", "sent", "green", "no Claude Code events waiting on this machine")
+
+    menu = job(MENU)
+    if menu:
+        row(MENU, "running" if "pid" in menu else "quit", "green" if "pid" in menu else "yellow", "in the menu bar" if "pid" in menu else "pnpm service start brings it back")
+    return rows
+
+
+def status(as_json: bool = False) -> int:
+    """Shows what runs and whether it answers, as a table or as JSON for the menu bar item.
+
+    Returns 0 only when everything is on and answering.
+    """
+    specs = {part: installed(part) for part in PARTS}
+    rows = check(specs)
+    # Events still waiting to be sent, or a menu bar item someone quit, are worth showing but are not trouble.
+    healthy = all(r["level"] == "green" for r in rows if r["name"] not in ("hooks", MENU))
+    if as_json:
+        print(json.dumps({"on": any(specs.values()), "healthy": healthy, "dashboard": url("web"), "logs": str(LOGS), "rows": rows}))
+    else:
+        show(rows, specs)
+    return 0 if healthy else 1
+
+
+def show(rows: List[Dict[str, str]], specs: Dict[str, Optional[Dict[str, Any]]]) -> None:
+    """Prints the status as a table, with what starts at login above it and where the logs are below."""
+    paint = Paint()
+    width = shutil.get_terminal_size((100, 20)).columns
+    on = [part for part in PARTS if specs[part]]
+    where = str(REPO).replace(str(Path.home()), "~", 1)
+    mode = installed_mode()
+    print(f"Ambient Work in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs["proxy"] else ""))
+    elsewhere = {Path(spec["ProgramArguments"][0]).parent.parent for spec in specs.values() if spec and spec.get("ProgramArguments", [""])[0] != str(SCRIPT)}
+    for other in elsewhere:
+        print(paint(f"The agents run another checkout, {other}. `pnpm service start` here moves them to this one.", "yellow"))
+    print()
+    for r in rows:
+        state = paint(r["state"].ljust(18), r["level"])
+        print(f"  {r['name']:<9} {state} {r['detail'][: max(20, width - 32)]}".rstrip())
+        if r["note"]:
+            print(" " * 31 + paint(r["note"][: max(20, width - 32)], "dim"))
+    print()
+    logs = str(LOGS).replace(str(Path.home()), "~", 1)
+    print(paint(f"Logs: {logs}/ (pnpm service logs [part] [-f])" if on else "pnpm service start turns it on, now and at every login.", "dim"))
+
+
+# -- commands -------------------------------------------------------------------------------------
+
+
+def chosen(names: List[str], menu: bool = False) -> List[str]:
+    """The parts named, in order, or all of them; with `menu`, the menu bar item counts as one."""
+    known = PARTS + ((MENU,) if menu else ())
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise Problem(f"There is no part called {unknown[0]}. The parts are {', '.join(known)}.")
+    return [part for part in known if part in names] or list(known)
+
+
+def preflight(parts: List[str]) -> None:
+    """Everything a part needs before launchd can usefully start it, reported together."""
+    problems = []
+    if not (REPO / ".env").exists():
+        problems.append("There is no .env. Copy .env.example to .env and set AMBIENT_PAYLOAD_DIR in it.")
+    hints = {"node": "Node 22 or later (brew install node)", "pnpm": "pnpm (corepack enable pnpm)", "uv": "uv (brew install uv)"}
+    for tool, hint in hints.items():
+        if not shutil.which(tool):
+            problems.append(f"{tool} is not on the PATH. Install {hint}, then run this again from a shell that finds it.")
+    node = shutil.which("node")
+    if node:
+        version = subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True).stdout.strip()
+        if version and int(version.split(".")[0]) < 22:
+            problems.append(f"Node {version} is too old; the worker and the dashboard need 22 or later.")
+    if not (REPO / "node_modules").is_dir():
+        problems.append("The dependencies are not installed: pnpm install")
+    arch = node_arch()
+    if arch and (REPO / "node_modules" / ".pnpm").is_dir():
+        # tsx, which runs the worker, needs esbuild's native build for the architecture node runs as.
+        have = {name.split("+darwin-")[1].split("@")[0] for name in os.listdir(REPO / "node_modules" / ".pnpm") if name.startswith("@esbuild+darwin-")}
+        if have and arch not in have:
+            problems.append(f"The dependencies were installed for {', '.join(sorted(have))}, but node runs as {arch} in this shell. Run pnpm install from this shell, or run this from the terminal they were installed from.")
+    if "proxy" in parts and not (REPO / "router" / ".venv").is_dir():
+        problems.append("The proxy's dependencies are not installed: (cd router && uv sync --extra proxy --extra s3)")
+    for part in parts:
+        state = job(part)
+        holder = listener(PORTS[part]) if part in PORTS and not (state and "pid" in state) else None
+        if holder:
+            problems.append(f"Port {PORTS[part]} is taken by {holder}, and the {part} needs it. Stop that first; a {part} started by hand, perhaps.")
+    if problems:
+        raise Problem("Not started:\n" + "\n".join(f"  - {p}" for p in problems))
+
+
+def start(parts: List[str], mode: Optional[str]) -> int:
+    services = [part for part in parts if part != MENU]
+    if services:
+        preflight(services)
+    mode = mode or installed_mode() or "subscription"
+    changed = []
+    for part in services:
+        data = agent_plist(part, mode)
+        if loaded_as(part, data):
+            continue
+        load(part, data)
+        changed.append(part)
+    if MENU in parts:
+        start_menu()
+    if not changed:
+        if services:
+            print("Already on.\n")
+        return status()
+
+    env = dotenv()
+    missing = [name for name, address in (("Postgres", postgres_address(env)), ("Redis", redis_address(env))) if not reachable(address)]
+    for name in missing:
+        print(f"{name} is not answering. The worker waits for it; start it, and have it start at login too (brew services start ...).")
+    print(f"Starting {', '.join(changed)}. It runs now and at every login.")
+    settle([part for part in changed if not (part == "worker" and missing)], {part: {} for part in changed})
+    return status()
+
+
+def restart(parts: List[str]) -> int:
+    off = [part for part in parts if job(part) is None]
+    if off:
+        raise Problem(f"Not on: {', '.join(off)}. pnpm service start {' '.join(off)} turns it on.")
+    before = {part: job(part) or {} for part in parts}
+    for part in parts:
+        launchctl("kickstart", "-k", target(part))
+    print(f"Restarting {', '.join(parts)}.")
+    settle(parts, before)
+    return status()
+
+
+def settle(parts: List[str], before: Dict[str, Dict[str, str]], seconds: float = 180) -> None:
+    """Waits until each part answers or has failed, judged against what launchd reported for it before."""
+    deadline = time.monotonic() + seconds
+    pending = list(parts)
+    try:
+        while pending and time.monotonic() < deadline:
+            still = []
+            for part in pending:
+                state, base = job(part) or {}, int(before[part].get("runs", 0))
+                runs = int(state.get("runs", 0))
+                exited = state.get("last exit code", "(never exited)") != "(never exited)"
+                if runs > base + 1 or (runs > base and "pid" not in state and exited):
+                    continue  # it started and stopped again; status shows why
+                if runs > base and state.get("pid") not in (None, before[part].get("pid")) and answering(part):
+                    continue
+                still.append(part)
+            pending = still
+            if pending:
+                time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nStill starting in the background; pnpm service status shows how far it got.")
+    print()
+
+
+def stop(parts: List[str]) -> int:
+    for part in parts:
+        unload(part)
+        plist_path(part).unlink(missing_ok=True)
+    print(f"Stopped {', '.join(parts)}. Off at login too, until pnpm service start.\n")
+    status()
+    return 0
+
+
+def logs(parts: List[str], follow: bool, lines: int) -> int:
+    files = [str(log_path(part)) for part in parts if log_path(part).exists()]
+    if not files:
+        raise Problem(f"No logs yet in {LOGS}.")
+    os.execvp("tail", ["tail", "-n", str(lines)] + (["-F"] if follow else []) + files)
+    return 0
+
+
+def wait_for(services: Dict[str, Address], seconds: float = 120) -> None:
+    """Waits for the services to accept connections; after `seconds` carries on, and the worker says what is wrong."""
+    deadline = time.monotonic() + seconds
+    told = False
+    while time.monotonic() < deadline:
+        down = [name for name, address in services.items() if not reachable(address)]
+        if not down:
+            return
+        if not told:
+            print(f"[service] waiting for {' and '.join(down)}", flush=True)
+            told = True
+        time.sleep(2)
+
+
+def run(part: str, arch: Optional[str]) -> None:
+    """What a part's agent runs: sets its log aside if it has grown, prepares, then becomes the part."""
+    log = log_path(part)
+    if log.exists() and log.stat().st_size > LOG_LIMIT:
+        log.replace(log.with_name(log.name + ".1"))
+        fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        os.dup2(fd, 1)
+        os.dup2(fd, 2)
+        os.close(fd)
+    print(f"{BANNER}{part} (pid {os.getpid()}), {time.strftime('%Y-%m-%d %H:%M:%S')}", flush=True)
+    os.chdir(REPO)
+    # `arch` starts the program as that architecture, and what it starts in turn follows.
+    as_arch = (lambda cmd: ["/usr/bin/arch", f"-{arch}", shutil.which(cmd[0]) or cmd[0]] + cmd[1:]) if arch else (lambda cmd: cmd)
+    if part == "worker":
+        env = dotenv()
+        wait_for({"Postgres": postgres_address(env), "Redis": redis_address(env)})
+        migrated = subprocess.run(as_arch(["pnpm", "db:migrate"]))
+        if migrated.returncode:
+            # launchd starts it again in a few seconds.
+            sys.exit(migrated.returncode)
+    cmd = as_arch(command(part))
+    os.execvp(cmd[0], cmd)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="pnpm service", description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", metavar="{start,status,logs,restart,stop}")
+    p = commands.add_parser("start", help="on, now and at every login")
+    p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (MENU,)) + " (default: all)")
+    p.add_argument("--mode", choices=MODES, help="how the proxy reaches model providers (default: as before, else subscription)")
+    p = commands.add_parser("status", help="what runs, whether it answers, what waits")
+    p.add_argument("--json", action="store_true", help="for the menu bar item")
+    p = commands.add_parser("logs", help="the end of each log")
+    p.add_argument("parts", nargs="*", metavar="part")
+    p.add_argument("-f", "--follow", action="store_true", help="keep printing as they grow")
+    p.add_argument("-n", "--lines", type=int, default=40)
+    p = commands.add_parser("restart", help="pick up a change to the worker or the proxy")
+    p.add_argument("parts", nargs="*", metavar="part")
+    p = commands.add_parser("stop", help="off, now and at login")
+    p.add_argument("parts", nargs="*", metavar="part")
+    p = commands.add_parser("run")
+    p.add_argument("part", choices=PARTS)
+    p.add_argument("--arch")
+    args = parser.parse_args(argv)
+
+    if sys.platform != "darwin":
+        print("This runs the stack through launchd, so it needs macOS. On a server, use compose.yaml (README: Run it as a service).", file=sys.stderr)
+        return 2
+    if args.command == "run":
+        run(args.part, args.arch)
+    try:
+        if args.command == "start":
+            return start(chosen(args.parts, menu=True), args.mode)
+        if args.command == "logs":
+            return logs(chosen(args.parts), args.follow, args.lines)
+        if args.command == "restart":
+            return restart(chosen(args.parts))
+        if args.command == "stop":
+            return stop(chosen(args.parts, menu=True))
+        return status(getattr(args, "json", False))
+    except Problem as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

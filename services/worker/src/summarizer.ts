@@ -90,8 +90,7 @@ export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): P
   const built = await buildDigest(db, taskId);
   if (!built) return null;
   const [o] = await db.select({ model: org.summarizerModel }).from(org).where(eq(org.id, built.orgId));
-  const model = o?.model ?? cfg.model;
-  if (!model) return null;
+  const model = o?.model || cfg.model;
 
   let out: SummaryOutput | null = null;
   let tokens = 0;

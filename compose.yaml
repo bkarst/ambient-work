@@ -133,6 +133,9 @@ services:
       AMBIENT_CALLBACK_METRICS_PORT: "9464"
       # Where the auth hook asks whether a personal router key is good (router/dev_auth.py).
       AMBIENT_DASHBOARD_URL: http://web:3000
+      # The summarizer's default model (muse-*), the one route the org pays for with a key of its own.
+      MUSE_API_KEY: ${MUSE_API_KEY:-}
+      MUSE_API_BASE: ${MUSE_API_BASE:-https://api.meta.ai/v1}
     volumes:
       - secrets:/run/ambient:ro
       - ./deploy/with-secrets.sh:/deploy/with-secrets.sh:ro
@@ -162,7 +165,9 @@ services:
     environment:
       <<: *ambient
       AMBIENT_WORKER_METRICS_PORT: "9465"
-      # Summaries are off until a model is named; cards then keep their first prompt as the title.
+      # Unset means muse-spark-1.3-contributor (services/worker/src/config.ts), paid by MUSE_API_KEY.
+      # Without that key the summarizer's calls fail: cards keep their first prompt as the title, and
+      # branch and timing segment.
       AMBIENT_SUMMARIZER_MODEL: ${AMBIENT_SUMMARIZER_MODEL:-}
       AMBIENT_PROXY_URL: http://proxy:4000
     ports:
