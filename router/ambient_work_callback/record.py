@@ -6,6 +6,7 @@ The record shape is the contract with services/worker/src/record.ts; keep the tw
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -220,6 +221,18 @@ def is_model_call(kwargs: dict) -> bool:
     return str(request.get("method") or "").upper() == "POST" and isinstance(request.get("body"), dict)
 
 
+_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def key_hash(value: Any) -> str | None:
+    """The key's SHA-256, as LiteLLM records it. LiteLLM hashes only keys that start with "sk-" and
+    passes any other through as it is: a key is never what leaves the proxy."""
+    if not value:
+        return None
+    text = str(value)
+    return text if _HASH.fullmatch(text) else hashlib.sha256(text.encode()).hexdigest()
+
+
 def build_record(
     kwargs: dict, response_obj: Any, start_time: Any, end_time: Any, status: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -273,18 +286,41 @@ def build_record(
         "cost": cost,
         "started_at": _iso(slo.get("startTime") or start_time),
         "ended_at": _iso(slo.get("endTime") or end_time),
-        "key_hash": identity("user_api_key_hash") or identity("user_api_key"),
+        "key_hash": key_hash(identity("user_api_key_hash") or identity("user_api_key")),
         "key_alias": identity("user_api_key_alias"),
         "litellm_user_id": identity("user_api_key_user_id"),
         "litellm_team_id": identity("user_api_key_team_id"),
         "litellm_org_id": identity("user_api_key_org_id"),
         "headers": filter_headers(request.get("headers")),
+        "account_uuid": account_uuid(request.get("body")),
         "overhead": overhead_kind(slo, litellm_params),
         "payload_ref": None,
         "error": error,
     }
     payload = {"request": harness_body(_as_dict(request.get("body"))), "response": _as_dict(response)}
     return record, payload
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def account_uuid(body: Any) -> str | None:
+    """The Claude account a Claude Code plan session runs on: an identifier, not a credential.
+
+    Claude Code sends it inside the body's `metadata.user_id`. It goes into the record as well, so a
+    call whose body is withheld or never reaches the worker can still be tied to its person. Only a
+    UUID is taken, because the field is the caller's to fill and the record itself is not redacted.
+    """
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    raw = metadata.get("user_id") if isinstance(metadata, dict) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    value = parsed.get("account_uuid") if isinstance(parsed, dict) else None
+    return value if isinstance(value, str) and _UUID.fullmatch(value) else None
 
 
 def harness_body(body: Any) -> Any:

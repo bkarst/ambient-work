@@ -48,6 +48,11 @@ function Card({ task, href, onDragStart, onDragEnd }: { task: CardTask; href: st
           {task.harnesses.map((h) => (
             <HarnessBadge key={h} harness={h} />
           ))}
+          {task.viaHooks && (
+            <span title="Captured through the agent's hooks, not the router" className="font-mono text-[0.625rem] text-faint">
+              hooks
+            </span>
+          )}
           <span className="min-w-0 flex-1 truncate">{place}</span>
         </div>
         <div className="num mt-1.5 flex items-center justify-between text-meta text-faint">

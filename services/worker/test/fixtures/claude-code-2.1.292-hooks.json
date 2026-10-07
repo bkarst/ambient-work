@@ -1,0 +1,656 @@
+{
+ "capturedWith": "Claude Code 2.1.292, three prompts on one session (the third through a subagent), claude-haiku-4-5",
+ "events": [
+  {
+   "id": "evt-000",
+   "kind": "session_start",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:00.543Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "main",
+    "repo": "acme/hook-demo",
+    "source": "startup"
+   }
+  },
+  {
+   "id": "evt-001",
+   "kind": "prompt",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:01.365Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "main",
+    "repo": "acme/hook-demo",
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9",
+    "prompt": "The tests fail. Run them with: python3 -m unittest -q   Then fix calc.py so they pass, run them again, create a branch named fix-add, and commit the fix."
+   }
+  },
+  {
+   "id": "evt-002",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:05.081Z",
+   "data": {
+    "input": {
+     "command": "python3 -m unittest -q"
+    },
+    "output": "Exit code 1\n======================================================================\nFAIL: test_add (test_calc.TestCalc.test_add)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/Users/dev/.claude/tasks/output\", line 6, in test_add\n    self.assertEqual(add(2, 3), 5)\nAssertionError: -1 != 5\n\n----------------------------------------------------------------------\nRan 1 test in 0.002s\n\nFAILED (failures=1)",
+    "exitCode": 1,
+    "toolUseId": "toolu_01FTDabP4J7eCGEn4vJpS8rY",
+    "tool": "Bash",
+    "ok": false,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "evt-003",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:08.809Z",
+   "data": {
+    "input": {
+     "file_path": "/Users/dev/.claude/tasks/output"
+    },
+    "output": "",
+    "exitCode": null,
+    "toolUseId": "toolu_01F736CcpurDQPxiFuWLUhq2",
+    "tool": "Edit",
+    "ok": true,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "evt-004",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:10.644Z",
+   "data": {
+    "input": {
+     "command": "python3 -m unittest -q"
+    },
+    "output": "----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK",
+    "exitCode": 0,
+    "toolUseId": "toolu_01NGX1j9soC9jTqJeXZBQGuw",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "evt-005",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:12.291Z",
+   "data": {
+    "input": {
+     "command": "git checkout -b fix-add"
+    },
+    "output": "Switched to a new branch 'fix-add'",
+    "exitCode": 0,
+    "toolUseId": "toolu_01DQZEM4UP4eq1EoY2SUVwX9",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "evt-006",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:14.167Z",
+   "data": {
+    "input": {
+     "command": "git add calc.py && git commit -m \"$(cat <<'EOF'\nFix add function to use addition instead of subtraction\nEOF\n)\""
+    },
+    "output": "[fix-add 7ce1138] Fix add function to use addition instead of subtraction\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+    "exitCode": 0,
+    "toolUseId": "toolu_01ECfTtUeXmCjyoxcke6SG2w",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "evt-007",
+   "kind": "session_start",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:27.397Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "fix-add",
+    "repo": "acme/hook-demo",
+    "source": "resume"
+   }
+  },
+  {
+   "id": "evt-008",
+   "kind": "prompt",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:27.787Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "fix-add",
+    "repo": "acme/hook-demo",
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2",
+    "prompt": "Now add a subtract function to calc.py with a test, run the tests, and commit."
+   }
+  },
+  {
+   "id": "evt-009",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:32.446Z",
+   "data": {
+    "input": {
+     "file_path": "/Users/dev/.claude/tasks/output"
+    },
+    "output": "",
+    "exitCode": null,
+    "toolUseId": "toolu_01PcKLnaDc3CDp9gqfg4AGQD",
+    "tool": "Edit",
+    "ok": true,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "evt-010",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:34.162Z",
+   "data": {
+    "input": {
+     "file_path": "/Users/dev/.claude/tasks/output"
+    },
+    "output": "",
+    "exitCode": null,
+    "toolUseId": "toolu_016hJYmLDVWMzUnAtA16dzDW",
+    "tool": "Edit",
+    "ok": true,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "evt-011",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:36.336Z",
+   "data": {
+    "input": {
+     "file_path": "/Users/dev/.claude/tasks/output"
+    },
+    "output": "",
+    "exitCode": null,
+    "toolUseId": "toolu_01FydjpJhgzL3SKh4y7qDkem",
+    "tool": "Edit",
+    "ok": true,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "evt-012",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:38.191Z",
+   "data": {
+    "input": {
+     "command": "python3 -m unittest -q"
+    },
+    "output": "----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nOK",
+    "exitCode": 0,
+    "toolUseId": "toolu_01Mn3bLFysuWvZGuKMZUpKBT",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "evt-013",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:40.171Z",
+   "data": {
+    "input": {
+     "command": "git add calc.py test_calc.py && git commit -m \"$(cat <<'EOF'\nAdd subtract function with test\nEOF\n)\""
+    },
+    "output": "[fix-add 8d24ef8] Add subtract function with test\n 2 files changed, 7 insertions(+), 1 deletion(-)",
+    "exitCode": 0,
+    "toolUseId": "toolu_0155EV66fhnbknV61E5fyXsW",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "evt-014",
+   "kind": "session_start",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:42.464Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "fix-add",
+    "repo": "acme/hook-demo",
+    "source": "resume"
+   }
+  },
+  {
+   "id": "evt-015",
+   "kind": "prompt",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:42.741Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "fix-add",
+    "repo": "acme/hook-demo",
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9",
+    "prompt": "Use the Agent tool to start a subagent that runs: python3 -m unittest -q   and reports the result. Then tell me what it said."
+   }
+  },
+  {
+   "id": "evt-016",
+   "kind": "stop",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:46.050Z",
+   "data": {
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9",
+    "lastMessage": "The subagent is running in the background. I'll notify you with the results once it completes."
+   }
+  },
+  {
+   "id": "evt-017",
+   "kind": "tool",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:49.074Z",
+   "data": {
+    "input": {
+     "command": "python3 -m unittest -q"
+    },
+    "output": "----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nOK",
+    "exitCode": 0,
+    "toolUseId": "toolu_0114ZhpzhfMdKZKRfBVoKejr",
+    "tool": "Bash",
+    "ok": true,
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9",
+    "agentId": "a975eabf5f351886d"
+   }
+  },
+  {
+   "id": "evt-018",
+   "kind": "prompt",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:50.966Z",
+   "data": {
+    "cwd": "/Users/dev/.claude/tasks/output",
+    "branch": "fix-add",
+    "repo": "acme/hook-demo",
+    "promptId": "1548cab4-ace0-434c-955d-00e05dca5f72",
+    "prompt": "<task-notification>\n<task-id>a975eabf5f351886d</task-id>\n<tool-use-id>toolu_013e2hbiNRQQaSmy9rYZboSV</tool-use-id>\n<output-file>/Users/dev/.claude/tasks/output</output-file>\n<status>completed</status>\n<summary>Agent \"Run unit tests and report results\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>The tests **pass successfully**. \n\nHere's what happened:\n- **2 tests ran** in 0.000 seconds\n- **Result: OK** (all tests passed)\n\nThere are no error messages or failures reported.</result>\n<usage><subagent_tokens>13142</subagent_tokens><tool_uses>1</tool_uses><duration_ms>6297</duration_ms></usage>\n</task-notification>"
+   }
+  },
+  {
+   "id": "evt-019",
+   "kind": "stop",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:52.407Z",
+   "data": {
+    "promptId": "1548cab4-ace0-434c-955d-00e05dca5f72",
+    "lastMessage": "The subagent ran the tests and reported: **The tests pass successfully.** \n\nIt ran 2 tests in 0.000 seconds with the result **OK** \u2014 no errors or failures."
+   }
+  },
+  {
+   "id": "evt-020",
+   "kind": "session_end",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:52.628Z",
+   "data": {
+    "reason": "other"
+   }
+  },
+  {
+   "id": "usage:req_011CfmoaKxLUDxEyJcYrD9H2",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:02.197Z",
+   "data": {
+    "requestId": "req_011CfmoaKxLUDxEyJcYrD9H2",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 10,
+    "output": 173,
+    "cacheRead": 15140,
+    "cacheWrite": 8407,
+    "cacheWrite1h": 8407,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmoabid8yGbKvJa31D31",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:05.618Z",
+   "data": {
+    "requestId": "req_011Cfmoabid8yGbKvJa31D31",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 169,
+    "cacheRead": 23547,
+    "cacheWrite": 387,
+    "cacheWrite1h": 387,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011CfmoaiZszJjiN93u1KgAd",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:07.272Z",
+   "data": {
+    "requestId": "req_011CfmoaiZszJjiN93u1KgAd",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 227,
+    "cacheRead": 23934,
+    "cacheWrite": 235,
+    "cacheWrite1h": 235,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmoase65K9TDsyD49XbU",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:09.560Z",
+   "data": {
+    "requestId": "req_011Cfmoase65K9TDsyD49XbU",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 155,
+    "cacheRead": 24169,
+    "cacheWrite": 348,
+    "cacheWrite1h": 348,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmob1NB8X4RgUpYbonvy",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:11.172Z",
+   "data": {
+    "requestId": "req_011Cfmob1NB8X4RgUpYbonvy",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 146,
+    "cacheRead": 24517,
+    "cacheWrite": 219,
+    "cacheWrite1h": 219,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmob8ivy2PmSDnQeS3vc",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:12.980Z",
+   "data": {
+    "requestId": "req_011Cfmob8ivy2PmSDnQeS3vc",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 151,
+    "cacheRead": 24736,
+    "cacheWrite": 304,
+    "cacheWrite1h": 304,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011CfmobGaDiTXztjAgMH9vk",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:15.294Z",
+   "data": {
+    "requestId": "req_011CfmobGaDiTXztjAgMH9vk",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 137,
+    "cacheRead": 25040,
+    "cacheWrite": 237,
+    "cacheWrite1h": 237,
+    "promptId": "fb3189c4-b747-434d-99c3-7fdffd9868e9"
+   }
+  },
+  {
+   "id": "usage:req_011CfmocGvpjGXWe2QZs99vW",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:28.475Z",
+   "data": {
+    "requestId": "req_011CfmocGvpjGXWe2QZs99vW",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 10,
+    "output": 189,
+    "cacheRead": 25277,
+    "cacheWrite": 194,
+    "cacheWrite1h": 194,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011CfmocSMNGzSBihjLALL3x",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:30.711Z",
+   "data": {
+    "requestId": "req_011CfmocSMNGzSBihjLALL3x",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 259,
+    "cacheRead": 25471,
+    "cacheWrite": 319,
+    "cacheWrite1h": 319,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011CfmoccAEAifT9gGcbnB5F",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:32.835Z",
+   "data": {
+    "requestId": "req_011CfmoccAEAifT9gGcbnB5F",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 212,
+    "cacheRead": 25790,
+    "cacheWrite": 364,
+    "cacheWrite1h": 364,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011CfmocjzWFdodabugiDCSR",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:34.691Z",
+   "data": {
+    "requestId": "req_011CfmocjzWFdodabugiDCSR",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 259,
+    "cacheRead": 26154,
+    "cacheWrite": 335,
+    "cacheWrite1h": 335,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmocu3UUZ8iYuoR2jU85",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:36.595Z",
+   "data": {
+    "requestId": "req_011Cfmocu3UUZ8iYuoR2jU85",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 114,
+    "cacheRead": 26489,
+    "cacheWrite": 382,
+    "cacheWrite1h": 382,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmod3Ha2rjjCoaxeWGFZ",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:38.679Z",
+   "data": {
+    "requestId": "req_011Cfmod3Ha2rjjCoaxeWGFZ",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 144,
+    "cacheRead": 26871,
+    "cacheWrite": 277,
+    "cacheWrite1h": 277,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011CfmodBkoRF6bto8pQcKUN",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:52:41.053Z",
+   "data": {
+    "requestId": "req_011CfmodBkoRF6bto8pQcKUN",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 112,
+    "cacheRead": 27148,
+    "cacheWrite": 227,
+    "cacheWrite1h": 227,
+    "promptId": "003ff9eb-2618-4262-b237-73266c6713c2"
+   }
+  },
+  {
+   "id": "usage:req_011CfmohoJ69CA5GV99PJVJ4",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:43.619Z",
+   "data": {
+    "requestId": "req_011CfmohoJ69CA5GV99PJVJ4",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 10,
+    "output": 178,
+    "cacheRead": 27375,
+    "cacheWrite": 183,
+    "cacheWrite1h": 183,
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmohwaev9LhaDfMPGvot",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:45.568Z",
+   "data": {
+    "requestId": "req_011Cfmohwaev9LhaDfMPGvot",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 100,
+    "cacheRead": 27558,
+    "cacheWrite": 552,
+    "cacheWrite1h": 552,
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9"
+   }
+  },
+  {
+   "id": "usage:req_011CfmoiQMyhdgNmxPacrj6z",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:51.758Z",
+   "data": {
+    "requestId": "req_011CfmoiQMyhdgNmxPacrj6z",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 10,
+    "output": 100,
+    "cacheRead": 28110,
+    "cacheWrite": 566,
+    "cacheWrite1h": 566,
+    "promptId": "1548cab4-ace0-434c-955d-00e05dca5f72"
+   }
+  },
+  {
+   "id": "usage:req_011Cfmohz5jG45GEHpE51iK7",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:47.205Z",
+   "data": {
+    "requestId": "req_011Cfmohz5jG45GEHpE51iK7",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 10,
+    "output": 179,
+    "cacheRead": 0,
+    "cacheWrite": 11565,
+    "cacheWrite1h": 0,
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9",
+    "agentId": "a975eabf5f351886d"
+   }
+  },
+  {
+   "id": "usage:req_011CfmoiGLXvnBEWqsFcnWba",
+   "kind": "usage",
+   "harness": "claude_code",
+   "sessionId": "1e9994d1-1b3c-4155-acf6-3dc45915fa50",
+   "at": "2026-10-06T22:53:50.487Z",
+   "data": {
+    "requestId": "req_011CfmoiGLXvnBEWqsFcnWba",
+    "model": "claude-haiku-4-5-20251001",
+    "input": 8,
+    "output": 108,
+    "cacheRead": 11565,
+    "cacheWrite": 1399,
+    "cacheWrite1h": 0,
+    "promptId": "9aca33ef-7c8e-43ff-997e-fb73eb1365e9",
+    "agentId": "a975eabf5f351886d"
+   }
+  }
+ ]
+}

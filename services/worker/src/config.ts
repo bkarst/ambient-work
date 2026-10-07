@@ -63,6 +63,8 @@ export interface Config {
   enrollmentUserId: string;
   /** Null while no proxy URL and system key are set: cards then keep their first prompt as the title, and branch and timing segment. */
   model: ModelConfig | null;
+  /** The proxy's price map, for model requests that never pass through it (hook-captured sessions). Null without a proxy URL. */
+  priceMapUrl: string | null;
 }
 
 export const DEFAULT_STREAM = "ambient:calls";
@@ -88,5 +90,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       e.AMBIENT_PROXY_URL && e.AMBIENT_SYSTEM_KEY
         ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? null, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
         : null,
+    priceMapUrl: e.AMBIENT_PROXY_URL ? `${e.AMBIENT_PROXY_URL.replace(/\/+$/, "")}/public/litellm_model_cost_map` : null,
   };
 }

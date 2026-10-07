@@ -1,7 +1,8 @@
+import { versionStatus } from "@ambient/db/constants";
 import { describe, expect, it } from "vitest";
-import { outerDir, pickAdapter } from "../src/adapters";
+import { outerDir, pickAdapter, reportedContext, withReportedExitCodes } from "../src/adapters";
 import { callRecordSchema, type CallRecord } from "../src/record";
-import { flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
+import { averageFix, flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
 import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
 import { extractSignals } from "../src/signals";
 import { advance, fallbackTitle, newTurnPrompt } from "../src/turns";
@@ -26,10 +27,15 @@ describe("Claude Code adapter", () => {
     });
   });
 
-  it("reads the plan account from metadata.user_id", () => {
-    const adapter = pickAdapter(main[0], main[0].payload!.request);
-    expect(adapter.account?.(main[0], main[0].payload!.request)).toMatchObject({ provider: "anthropic", id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
-    expect(adapter.account?.(main[0], { metadata: { user_id: "user_abc_session_1" } })).toBeNull();
+  it("reads the plan account from the record, which keeps it when the body never arrives", () => {
+    const adapter = pickAdapter(main[0], undefined);
+    expect(adapter.id).toBe("claude_code");
+    const account = { provider: "anthropic", id: expect.stringMatching(/^[0-9a-f-]{36}$/) };
+    expect(adapter.account?.(main[0], undefined)).toMatchObject(account);
+    // Records from before the callback lifted it out carry it only in metadata.user_id.
+    const older = { ...main[0], account_uuid: null };
+    expect(adapter.account?.(older, main[0].payload!.request)).toMatchObject(account);
+    expect(adapter.account?.(older, { metadata: { user_id: "user_abc_session_1" } })).toBeNull();
   });
 
   describe("compaction, as captured from 2.1.291", () => {
@@ -359,5 +365,46 @@ describe("fallbackTitle", () => {
   it("uses the first prompt line, cut to 80 characters", () => {
     expect(fallbackTitle("\nFix the login test\nmore detail")).toBe("Fix the login test");
     expect(fallbackTitle("x".repeat(200))).toHaveLength(80);
+  });
+});
+
+describe("what a harness or its plugin reports beside the conversation", () => {
+  const record = (headers: Record<string, string>) => ({ ...webhookRetry()[0], headers });
+
+  it("reads each harness's release from its user agent, as captured", () => {
+    const version = (ua: string) => pickAdapter(record({ "user-agent": ua }), undefined).version?.(record({ "user-agent": ua }));
+    expect(version("claude-cli/2.1.292 (external, cli)")).toBe("2.1.292");
+    expect(version("codex_exec/0.160.1 (Mac OS 26.3.1; arm64)")).toBe("0.160.1");
+    expect(version("opencode/1.18.35 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14")).toBe("1.18.35");
+  });
+
+  it("applies reported exit codes by tool call id, and ignores a header it cannot read", () => {
+    const parse = (h: Record<string, string>) => {
+      const r = { ...averageFix()[3], headers: { ...averageFix()[3].headers, ...h } };
+      const t = withReportedExitCodes(pickAdapter(r, r.payload!.request).transcript(r, r.payload!.request), r);
+      return t.messages.flatMap((m) => m.parts).flatMap((p) => (p.type === "tool_result" ? [[p.exitCode, p.isError] as const] : []));
+    };
+    // The failing run of the captured session: exit code 1.
+    expect(parse({})).toContainEqual([1, true]);
+    expect(parse({ "x-ambient-work-exit-codes": "not json" })).toEqual(parse({ "x-ambient-work-exit-codes": "{}" }));
+    expect(parse({ "x-ambient-work-exit-codes": "{}" }).every(([code, error]) => code === null && error === null)).toBe(true);
+  });
+
+  it("takes a reported repository only in owner/name form", () => {
+    expect(reportedContext(record({ "x-ambient-work-repo": "acme/oc-demo", "x-ambient-work-branch": "fix-average" }))).toEqual({ repo: "acme/oc-demo", branch: "fix-average" });
+    expect(reportedContext(record({ "x-ambient-work-repo": "https://evil.example/x" })).repo).toBeNull();
+    expect(reportedContext(record({})).repo).toBeNull();
+  });
+});
+
+describe("harness releases against the ones checked", () => {
+  it("says whether a release was checked, or is newer or older than all that were", () => {
+    expect(versionStatus("opencode", "1.18.35")).toBe("verified");
+    expect(versionStatus("opencode", "0.5.29")).toBe("older");
+    expect(versionStatus("opencode", "1.19.0")).toBe("newer");
+    expect(versionStatus("codex", "0.158.2")).toBe("between");
+    expect(versionStatus("claude_code", "2.1.300")).toBe("newer");
+    expect(versionStatus("other", "1.0.0")).toBe("unknown");
+    expect(versionStatus("opencode", "dev")).toBe("unknown");
   });
 });

@@ -26,6 +26,7 @@
   "exports": {
     "./tasks": "./src/tasks.ts",
     "./attribution": "./src/attribution.ts",
+    "./redact": "./src/redact.ts",
     "./status": "./src/status.ts"
   }
 }

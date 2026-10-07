@@ -27,6 +27,10 @@ export type PromptVisibility = "summaries" | "owner" | "team";
 export type CostState = "estimated" | "reconciled" | "final";
 /** Whose account a harness is signed in to on a plan: Anthropic's for Claude Code, OpenAI's for Codex. */
 export type AccountProvider = "anthropic" | "openai";
+/** How a session's work reached the product: copies of its model calls through the router, or the harness's own hooks. */
+export type CaptureSource = "router" | "hooks";
+/** What a hook event reports. `usage` is one model request, read from the harness's local transcript. */
+export type HookEventKind = "session_start" | "prompt" | "tool" | "stop" | "session_end" | "usage";
 /** Calls the product makes itself; their cost is overhead, kept apart from task cost. */
 export type OverheadKind = "summarizer" | "segmenter" | "planning" | "other";
 export type SignalKind = "test_run" | "edit" | "commit" | "push" | "pr_opened" | "pr_merged" | "deploy";
@@ -234,6 +238,54 @@ export const apiKey = pgTable(
   (t) => [uniqueIndex("api_key_hash").on(t.orgId, t.keyHash)],
 );
 
+/**
+ * What the install command's hook forwarder sends with every event of a session that never goes
+ * through the router (spec § Sign-in and onboarding, Hook authentication). One per install, so one
+ * machine can be revoked alone. It can only add hook events and is never a LiteLLM key; it names
+ * its person, which is all a hook-only session has to go on. Only the hash is stored.
+ */
+export const hookToken = pgTable(
+  "hook_token",
+  {
+    id: id(),
+    orgId: uuid("org_id").notNull().references(() => org.id),
+    userId: uuid("user_id").notNull().references(() => user.id),
+    tokenHash: text("token_hash").notNull(),
+    /** The machine it was issued to, as the install command named it. */
+    label: text("label").notNull(),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("hook_token_hash").on(t.tokenHash), index("hook_token_user").on(t.userId)],
+);
+
+/**
+ * Hook events waiting for the worker, already masked. They hold prompt text and tool output, so the
+ * worker deletes each one once it is processed, and retention removes any left past the org's payload
+ * retention.
+ */
+export const hookEvent = pgTable(
+  "hook_event",
+  {
+    id: id(),
+    orgId: uuid("org_id").notNull().references(() => org.id),
+    userId: uuid("user_id").notNull().references(() => user.id),
+    harness: text("harness").$type<Harness>().notNull(),
+    externalSessionId: text("external_session_id").notNull(),
+    kind: text("kind").$type<HookEventKind>().notNull(),
+    /** The forwarder's id for the event, the same on every retry; for usage, the model request's id. */
+    eventId: text("event_id").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+    /** When the hook fired, by the developer's clock. Events of a session are processed in this order. */
+    at: ts("at").notNull(),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+    /** Failed attempts to process the event's session; after five the session's events are dropped and counted. */
+    attempts: integer("attempts").notNull().default(0),
+  },
+  (t) => [uniqueIndex("hook_event_id").on(t.orgId, t.eventId), index("hook_event_session").on(t.orgId, t.harness, t.externalSessionId, t.at)],
+);
+
 export const session = pgTable(
   "session",
   {
@@ -244,6 +296,9 @@ export const session = pgTable(
     harness: text("harness").$type<Harness>().notNull(),
     externalSessionId: text("external_session_id").notNull(),
     inferred: boolean("inferred").notNull().default(false),
+    capturedBy: text("captured_by").$type<CaptureSource>().notNull().default("router"),
+    /** The harness release, from its user agent on the session's latest call. */
+    harnessVersion: text("harness_version"),
     /** The provider account a plan session ran on, as the harness reported it. */
     providerAccountId: text("provider_account_id"),
     repo: text("repo"),
@@ -361,6 +416,8 @@ export const call = pgTable(
     providerAccountId: text("provider_account_id"),
     model: text("model"),
     provider: text("provider"),
+    /** The router route the call came in on, such as `/v1/responses`; it says which wire format the harness spoke. */
+    route: text("route"),
     inputTokens: tokens("input_tokens"),
     outputTokens: tokens("output_tokens"),
     cacheReadTokens: tokens("cache_read_tokens"),

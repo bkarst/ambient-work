@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 import type { FormState } from "@/components/settings-form";
-import { addRepo, attribute, createPerson, createTeam, removeMember, removeRepo, setMember, SettingsError, updatePerson, updateTeam } from "@/lib/settings-mutations";
+import { addRepo, attribute, createPerson, createRouterKey, createTeam, removeMember, removeRepo, revokeHookToken, revokeRouterKey, setMember, SettingsError, updatePerson, updateTeam } from "@/lib/settings-mutations";
 import { AccessError, getViewer, type Viewer } from "@/lib/viewer";
 
 // Every action re-reads the viewer and the mutation re-checks their rights: Server Functions are
@@ -65,6 +65,30 @@ export async function removeRepoAction(teamId: string, repo: string): Promise<Fo
 
 export async function setMemberAction(teamId: string, _prev: FormState, form: FormData): Promise<FormState> {
   return run((v) => setMember(v, teamId, { userId: text(form, "userId"), role: text(form, "role") as "admin" | "member" | "viewer" }));
+}
+
+/** Creates a router key and hands it back once, with the install line that uses it. */
+export async function createRouterKeyAction(installLine: string, _prev: FormState, form: FormData): Promise<FormState> {
+  const state = await run(async (v) => {
+    const key = await createRouterKey(v, { label: text(form, "label") });
+    return key;
+  });
+  if (!state.ok) return state;
+  return { ok: true, message: "Copy it now: it is not shown again.", secret: `${installLine} --key ${state.message}` };
+}
+
+export async function revokeRouterKeyAction(keyId: string): Promise<FormState> {
+  return run(async (v) => {
+    await revokeRouterKey(v, keyId);
+    return "Revoked";
+  });
+}
+
+export async function revokeHookTokenAction(tokenId: string): Promise<FormState> {
+  return run(async (v) => {
+    await revokeHookToken(v, tokenId);
+    return "Revoked";
+  });
 }
 
 export async function removeMemberAction(teamId: string, userId: string): Promise<FormState> {

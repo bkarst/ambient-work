@@ -1,0 +1,53 @@
+# The weekly compatibility run (spec § Testing strategy, Compatibility): harnesses change their wire
+# format without notice, so the newest release of each is run through the router every week. Only
+# OpenCode for now; the stub provider answers, so nothing reaches a real provider. A failure means a
+# new release needs a captured session before the adapter, simulator and plugin are changed for it.
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      opencode:
+        description: OpenCode release to check
+        default: latest
+
+jobs:
+  opencode:
+    name: OpenCode ${{ inputs.opencode || 'latest' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --extra proxy
+        working-directory: router
+      - run: sudo apt-get install -y --no-install-recommends redis-tools postgresql-client
+      - run: deploy/compat-opencode.sh
+        env:
+          OPENCODE_VERSION: ${{ inputs.opencode || 'latest' }}
+          COMPAT_DATABASE_URL: postgres://postgres:postgres@localhost:5432/ambient_work_compat

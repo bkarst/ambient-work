@@ -1,11 +1,12 @@
 // Write side of Settings. Each mutation checks the viewer's rights and writes the audit log
 // (spec § Orgs, teams and access control: membership and role changes, privacy changes).
 import "server-only";
-import { auditLog, membership, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES, type OrgRole, type Tx } from "@ambient/db";
+import { apiKey, auditLog, hookToken, membership, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES, type OrgRole, type Tx } from "@ambient/db";
 import { AttributionError, reattribute, type UnknownIdentity } from "@ambient/worker/attribution";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
+import { hashRouterKey, newRouterKey, ROUTER_KEY_PREFIX } from "./router-keys";
 import { adminTeam, requireOrgAdmin } from "./settings-queries";
 import { AccessError, isOrgAdmin, isTeamAdmin, type Viewer } from "./viewer";
 
@@ -197,6 +198,12 @@ export async function updatePerson(v: Viewer, userId: string, input: z.input<typ
         .where(eq(user.id, userId));
       if (roleChanged) await audit(tx, v, "person.org_role", before.email, { from: before.orgRole, to: data.orgRole });
       if (data.disabled !== wasDisabled) await audit(tx, v, data.disabled ? "person.disable" : "person.enable", before.email);
+      // Their machines stop sending hook events at once; enabling them again needs a new install.
+      if (data.disabled && !wasDisabled) {
+        await tx.update(hookToken).set({ revokedAt: new Date() }).where(and(eq(hookToken.userId, userId), isNull(hookToken.revokedAt)));
+        // Their personal router keys too: the org's provider keys pay for what they reach.
+        await tx.update(apiKey).set({ revokedAt: new Date() }).where(and(eq(apiKey.userId, userId), isNull(apiKey.revokedAt), like(apiKey.litellmKeyAlias, `${ROUTER_KEY_PREFIX}%`)));
+      }
       if (data.litellmUserId !== before.litellmUserId) await audit(tx, v, "person.litellm_user", before.email, { to: data.litellmUserId });
     });
   } catch (err) {
@@ -234,4 +241,57 @@ export async function attribute(v: Viewer, input: z.input<typeof attributeSchema
     if (err instanceof AttributionError) throw new SettingsError(err.message);
     throw err;
   }
+}
+
+// -- hook tokens --------------------------------------------------------------------------------
+
+/** Stops one machine's hook forwarder. A person revokes their own; an org admin anyone's in the org. */
+export async function revokeHookToken(v: Viewer, tokenId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ userId: hookToken.userId, label: hookToken.label, email: user.email })
+      .from(hookToken)
+      .innerJoin(user, eq(user.id, hookToken.userId))
+      .where(and(eq(hookToken.id, tokenId), eq(hookToken.orgId, v.orgId), isNull(hookToken.revokedAt)));
+    if (!row || (row.userId !== v.id && !isOrgAdmin(v))) throw new AccessError("Hook token not found", 404);
+    await tx.update(hookToken).set({ revokedAt: new Date() }).where(eq(hookToken.id, tokenId));
+    await audit(tx, v, "hook_token.revoke", row.email, { machine: row.label });
+  });
+}
+
+// -- personal router keys -----------------------------------------------------------------------
+
+export const routerKeySchema = z.object({ label: z.string().trim().min(1, "Name the machine the key is for").max(100) });
+
+/**
+ * Creates a router key for the viewer, for one machine. The key is returned this once; only its hash
+ * is kept. It spends the org's provider keys, so only a signed-in person gets one, never the
+ * enrollment token's holder.
+ */
+export async function createRouterKey(v: Viewer, input: z.input<typeof routerKeySchema>): Promise<string> {
+  const { label } = routerKeySchema.parse(input);
+  return db.transaction(async (tx) => {
+    const [me] = await tx.select({ defaultTeamId: user.defaultTeamId, email: user.email, disabledAt: user.disabledAt }).from(user).where(eq(user.id, v.id));
+    if (!me || me.disabledAt) throw new AccessError("Person not found", 404);
+    const teamId = me.defaultTeamId ?? v.teams.find((t) => t.role)?.id;
+    if (!teamId) throw new SettingsError("You are not on a team yet, and a key needs one; ask an admin to add you");
+    const key = newRouterKey();
+    await tx.insert(apiKey).values({ orgId: v.orgId, userId: v.id, teamId, keyHash: hashRouterKey(key), litellmKeyAlias: `${key.slice(0, ROUTER_KEY_PREFIX.length + 6)}…`, harnessLabel: label });
+    await audit(tx, v, "router_key.create", me.email, { machine: label });
+    return key;
+  });
+}
+
+/** Revokes one of a person's router keys. A person revokes their own; an org admin anyone's in the org. */
+export async function revokeRouterKey(v: Viewer, keyId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ userId: apiKey.userId, label: apiKey.harnessLabel, email: user.email })
+      .from(apiKey)
+      .innerJoin(user, eq(user.id, apiKey.userId))
+      .where(and(eq(apiKey.id, keyId), eq(apiKey.orgId, v.orgId), isNull(apiKey.revokedAt), like(apiKey.litellmKeyAlias, `${ROUTER_KEY_PREFIX}%`)));
+    if (!row || (row.userId !== v.id && !isOrgAdmin(v))) throw new AccessError("Router key not found", 404);
+    await tx.update(apiKey).set({ revokedAt: new Date() }).where(eq(apiKey.id, keyId));
+    await audit(tx, v, "router_key.revoke", row.email, { machine: row.label });
+  });
 }

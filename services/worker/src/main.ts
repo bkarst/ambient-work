@@ -4,8 +4,10 @@ import { createDb, org } from "@ambient/db";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";
+import { processHookEvents } from "./hooks";
 import { collectDatabase, collectQueue, metrics, serveMetrics } from "./metrics";
 import { payloadStorage } from "./payload-vault";
+import { Prices } from "./pricing";
 import { sweepRetention } from "./retention";
 import { sweepSummaries } from "./summarizer";
 
@@ -29,6 +31,10 @@ function every(ms: number, name: string, job: () => Promise<unknown>, immediatel
 if (!drain) {
   const { model } = config;
   if (model) every(15_000, "summarizer", () => sweepSummaries(db, model));
+
+  // Sessions the router never sees (remote control), as their hook events come in through the dashboard.
+  const prices = new Prices(config.priceMapUrl);
+  every(2000, "hooks", () => processHookEvents(db, { prices, model }));
 
   // Every step of retention deletes what is already past its date, so several workers doing it at once is harmless.
   every(60 * 60_000, "retention", async () => {

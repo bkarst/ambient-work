@@ -75,6 +75,11 @@ export async function refreshStatus(
 
 /** Card totals always equal the sum of linked calls, so they are recomputed rather than incremented. */
 export async function rollupTask(tx: Tx, taskId: string, at: Date): Promise<void> {
+  // A call counts under the team whose board its work is on, not the team its key or person names
+  // (spec § Task ownership and attribution). Until it has a task, it keeps the latter.
+  await tx.execute(sql`
+    update ${call} c set team_id = t.team_id from ${task} t
+    where t.id = ${taskId} and c.task_id = t.id and c.team_id is distinct from t.team_id`);
   await tx.execute(sql`
     update ${task} set
       (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost, tool_calls) = (

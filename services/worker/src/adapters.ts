@@ -26,6 +26,8 @@ export function outerDir(first: string, second: string): string {
 export interface WorkContext {
   cwd: string | null;
   branch: string | null;
+  /** The repository by its remote, where something reported it outright rather than leaving it to git output. */
+  repo?: string | null;
 }
 
 export interface HarnessAdapter {
@@ -40,10 +42,64 @@ export interface HarnessAdapter {
   /** Drops whole text parts of a user message that can only be told apart by their neighbours. */
   userTexts?(texts: string[]): string[];
   context(transcript: Transcript): WorkContext;
-  /** The provider account the harness is signed in to, which plan traffic carries. An identifier, never a credential. */
+  /**
+   * The provider account the harness is signed in to, which plan traffic carries. An identifier, never
+   * a credential. `body` is undefined when the call's body never reached the worker.
+   */
   account?(record: CallRecord, body: unknown): ProviderAccount | null;
   /** The harness's own id for the turn a call belongs to, the same on every call of that turn. */
   turnId?(record: CallRecord, body: unknown): string | null;
+  /** The harness's release, from its user agent. */
+  version?(record: CallRecord): string | null;
+  /**
+   * Whether text a person typed can share a message with tool results. Claude Code puts its own
+   * reminders there, so for it such text is never a prompt; OpenCode puts a prompt there only after
+   * an interrupt, beside the result of the tool it cut off.
+   */
+  promptsBesideToolResults?: boolean;
+}
+
+/** The release in a user agent such as `claude-cli/2.1.292 (external, cli)`, for the product names given. */
+function versionIn(record: CallRecord, products: RegExp): string | null {
+  return new RegExp(`(?:^|\\s)(?:${products.source})/(\\d+(?:\\.\\d+){1,3})`).exec(record.headers["user-agent"] ?? "")?.[1] ?? null;
+}
+
+/**
+ * The exit codes a harness plugin reported for the tools it ran (`x-ambient-work-exit-codes`, a JSON
+ * map of tool call id to code), applied to the tool results they belong to. OpenCode keeps them out
+ * of what it sends the model; its plugin sends them beside it (installer/connect.py).
+ */
+export function withReportedExitCodes(t: Transcript, record: CallRecord): Transcript {
+  const raw = record.headers["x-ambient-work-exit-codes"];
+  if (!raw) return t;
+  let codes: Obj;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isObj(parsed)) return t;
+    codes = parsed;
+  } catch {
+    return t;
+  }
+  for (const m of t.messages) {
+    for (const p of m.parts) {
+      const code = p.type === "tool_result" ? codes[p.id] : undefined;
+      if (p.type === "tool_result" && typeof code === "number" && Number.isInteger(code)) {
+        p.exitCode = code;
+        p.isError = code !== 0;
+      }
+    }
+  }
+  return t;
+}
+
+/** The branch and repository a harness plugin reported for the session's working tree. */
+export function reportedContext(record: CallRecord): { branch: string | null; repo: string | null } {
+  const h = record.headers;
+  const repo = h["x-ambient-work-repo"];
+  return {
+    branch: h["x-ambient-work-branch"] || null,
+    repo: repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null,
+  };
 }
 
 type Obj = Record<string, unknown>;
@@ -112,7 +168,10 @@ const claudeCode: HarnessAdapter = {
       (t, i) => !(startsWith(t, "<command-name>") && (startsWith(texts[i + 1], "<local-command-stdout>") || startsWith(texts[i - 1], "<local-command-caveat>"))),
     );
   },
-  account(_record, body) {
+  account(record, body) {
+    // The callback lifts it into the record, which survives a body that was withheld or lost.
+    // Records written before it did carry it only in the body.
+    if (record.account_uuid) return { provider: "anthropic", id: record.account_uuid };
     if (!isObj(body) || !isObj(body.metadata) || typeof body.metadata.user_id !== "string") return null;
     try {
       const id = (JSON.parse(body.metadata.user_id) as Obj).account_uuid;
@@ -121,6 +180,7 @@ const claudeCode: HarnessAdapter = {
       return null;
     }
   },
+  version: (record) => versionIn(record, /claude-(?:cli|code)/),
   context(t) {
     // The environment block has moved between releases: older ones put it in the system prompt,
     // 2.1.x sends it as a <system-reminder> in a user message. With server-side threads (2.1.291+)
@@ -195,6 +255,7 @@ const codex: HarnessAdapter = {
       .join("\n")}`;
     return { cwd: /<cwd>([^<]+)<\/cwd>/.exec(all)?.[1].trim() ?? null, branch: null };
   },
+  version: (record) => versionIn(record, /codex_[a-z_]+|codex-[a-z-]+/),
   // On every call of a session signed in with ChatGPT (confirmed on 0.160.1).
   account: (record) => (record.headers["chatgpt-account-id"] ? { provider: "openai", id: record.headers["chatgpt-account-id"] } : null),
   // 0.157 sends one turn_id on every call of a turn, in the turn metadata header and in the body.
@@ -269,6 +330,10 @@ const openCode: HarnessAdapter = {
       : { sessionId: own, inferred: false, agentId: null, parentAgentId: null };
   },
   isAuxiliary: (t) => !t.hasTools,
+  version: (record) => versionIn(record, /opencode/),
+  // After an interrupt, 1.18.35 sends the cut-off tool's result and the next prompt as two user items,
+  // which arrive as one message.
+  promptsBesideToolResults: true,
   userText(text) {
     const stripped = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
     // `opencode run "fix the test"` re-quotes any argument that contains a space.

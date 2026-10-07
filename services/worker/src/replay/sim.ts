@@ -12,6 +12,8 @@ export interface ToolStep {
   failed?: boolean;
   /** The parts of the tool's output exactly as the harness sent them, where the usual shape does not apply. */
   parts?: string[];
+  /** The exit code a harness plugin reports for the step, where it differs from `failed`; null for none (an interrupted command). */
+  exit?: number | null;
 }
 
 export interface SimOptions {
@@ -55,7 +57,9 @@ abstract class Sim {
 
   protected emit(o: {
     route: string; callType: string; model: string; provider: string; headers: Record<string, string>;
-    request: Obj; response: Obj; outputChars: number; seconds?: number;
+    request: Obj; response: Obj; outputChars: number; seconds?: number; accountUuid?: string;
+    /** The upstream's error: the call failed, with no response and no tokens. */
+    error?: string;
   }) {
     const inputTokens = Math.ceil(JSON.stringify(o.request).length / 4);
     const outputTokens = Math.max(8, Math.ceil(o.outputChars / 4));
@@ -64,6 +68,18 @@ abstract class Sim {
     const [pin, pout] = PRICES[o.model] ?? [3, 15];
     const cost = ((inputTokens - cacheRead) * pin + cacheRead * pin * 0.1 + outputTokens * pout) / 1e6;
     const seconds = o.seconds ?? 4 + (outputTokens % 7);
+    if (o.error) {
+      this.records.push({
+        v: 1, call_id: deterministicId(`${this.opts.sessionId}:${this.n++}`), status: "failure", route: o.route, call_type: o.callType, model: o.model, provider: o.provider,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost: 0,
+        started_at: String(this.clock), ended_at: String(this.clock + 1),
+        key_hash: `hash-${this.opts.litellmUserId ?? "service"}`, key_alias: null, litellm_user_id: this.opts.litellmUserId, litellm_team_id: this.opts.litellmTeamId, litellm_org_id: null,
+        headers: { ...o.headers, ...this.opts.headers }, account_uuid: o.accountUuid ?? null, overhead: null, payload_ref: null,
+        payload: structuredClone({ request: o.request, response: null }), error: o.error,
+      });
+      this.clock += 2;
+      return;
+    }
     this.records.push({
       v: 1,
       call_id: deterministicId(`${this.opts.sessionId}:${this.n++}`),
@@ -86,6 +102,7 @@ abstract class Sim {
       litellm_team_id: this.opts.litellmTeamId,
       litellm_org_id: null,
       headers: { ...o.headers, ...this.opts.headers },
+      account_uuid: o.accountUuid ?? null,
       overhead: null,
       payload_ref: null,
       payload: structuredClone({ request: o.request, response: o.response }),
@@ -139,12 +156,15 @@ export class ClaudeCodeSim extends Sim {
 
   private call(messages: Obj[], response: Obj[], o: { model?: string; tools?: boolean; agent?: { id: string; parent?: string }; maxTokens?: number } = {}) {
     const model = o.model ?? this.opts.model ?? "claude-sonnet-5-5";
+    const account = deterministicId(`account:${this.opts.litellmUserId}`);
     this.emit({
       route: "/v1/messages",
       callType: "anthropic_messages",
       model,
       provider: "anthropic",
       headers: this.headers(o.agent),
+      // The callback lifts the account out of metadata.user_id into the record.
+      accountUuid: account,
       request: {
         model,
         max_tokens: o.maxTokens ?? 32000,
@@ -153,7 +173,7 @@ export class ClaudeCodeSim extends Sim {
         ...(o.tools === false ? {} : { tools: CLAUDE_TOOLS }),
         messages,
         // On a plan sign-in the account is in here too.
-        metadata: { user_id: JSON.stringify({ device_id: "dev", account_uuid: deterministicId(`account:${this.opts.litellmUserId}`), session_id: this.opts.sessionId }) },
+        metadata: { user_id: JSON.stringify({ device_id: "dev", account_uuid: account, session_id: this.opts.sessionId }) },
       },
       response: { id: `msg_${this.n}`, type: "message", role: "assistant", model, content: response, stop_reason: response.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn" },
       outputChars: JSON.stringify(response).length,
@@ -347,20 +367,50 @@ const OPENCODE_ROUTES: Record<OpenCodeWire, [route: string, callType: string]> =
   chat: ["/v1/chat/completions", "acompletion"],
 };
 
-type OpenCodeStep = { user: string } | { text: string; calls: { id: string; name: string; input: unknown; result: string; failed: boolean }[] };
+type OpenCodeStep = { user: string } | { text: string; calls: { id: string; name: string; input: unknown; result: string; failed: boolean; exit: number | null }[] };
+
+/** What Ambient Work's OpenCode plugin adds to each request (installer/connect.py): the repository, and the branch as git has it now. */
+export interface OpenCodePlugin {
+  repo: string;
+}
 
 // Shapes below follow three captured OpenCode 1.18.34 sessions on muse-spark-1.3-contributor, one
 // per wire format its providers can speak: Responses (its built-in OpenAI-style providers),
-// Messages (@ai-sdk/anthropic) and Chat Completions (@ai-sdk/openai-compatible). The identity
-// headers are the same on all three, and no tool result carries an exit code.
+// Messages (@ai-sdk/anthropic) and Chat Completions (@ai-sdk/openai-compatible), and three 1.18.35
+// sessions through Ambient Work's plugin, one per format, each with a compaction, an interrupt and a
+// request the upstream rejected. The identity headers are the same on all of them, and no tool result
+// carries an exit code: with the plugin, its headers do.
 export class OpenCodeSim extends Sim {
   private history: OpenCodeStep[] = [];
   private toolSeq = 0;
   private readonly wire: OpenCodeWire;
+  private readonly version: "1.18.34" | "1.18.35";
+  private readonly plugin: OpenCodePlugin | null;
+  private branch: string;
 
-  constructor(opts: SimOptions & { wire?: OpenCodeWire }) {
+  constructor(opts: SimOptions & { wire?: OpenCodeWire; version?: "1.18.34" | "1.18.35"; plugin?: OpenCodePlugin }) {
     super(opts);
     this.wire = opts.wire ?? "responses";
+    this.version = opts.version ?? "1.18.34";
+    this.plugin = opts.plugin ?? null;
+    this.branch = opts.branch ?? "main";
+  }
+
+  /** What the plugin reads from git for the next request, once the agent has switched branches. */
+  onBranch(name: string): this {
+    this.branch = name;
+    return this;
+  }
+
+  /** The plugin's headers: the exit codes of the last 32 commands run, and where the work is. */
+  private pluginHeaders(): Record<string, string> {
+    if (!this.plugin) return {};
+    const exits = this.history.flatMap((s) => ("calls" in s ? s.calls.filter((c) => c.exit !== null).map((c) => [c.id, c.exit] as const) : [])).slice(-32);
+    return {
+      "x-ambient-work-branch": this.branch,
+      "x-ambient-work-repo": this.plugin.repo,
+      ...(exits.length ? { "x-ambient-work-exit-codes": JSON.stringify(Object.fromEntries(exits)) } : {}),
+    };
   }
 
   private system(lead = "You are OpenCode, a coding agent that helps users with software engineering tasks. You are powered by Muse Spark, a large language model trained by Meta MSL."): string {
@@ -394,8 +444,12 @@ export class OpenCodeSim extends Sim {
     if (this.wire === "messages") {
       const messages: Obj[] = [];
       for (const step of history) {
-        if ("user" in step) messages.push({ role: "user", content: [{ type: "text", text: step.user }] });
-        else {
+        if ("user" in step) {
+          const last = messages.at(-1);
+          // A prompt after an interrupt joins the message holding the cut-off command's result, as 1.18.35 sends it.
+          if (last?.role === "user") (last.content as Obj[]).push({ type: "text", text: step.user });
+          else messages.push({ role: "user", content: [{ type: "text", text: step.user }] });
+        } else {
           messages.push({
             role: "assistant",
             content: [...(step.text ? [{ type: "text", text: step.text }] : []), ...step.calls.map((c) => ({ type: "tool_use", id: c.id, name: c.name, input: c.input }))],
@@ -447,29 +501,71 @@ export class OpenCodeSim extends Sim {
     };
   }
 
-  private call(system: string, history: OpenCodeStep[], step: Extract<OpenCodeStep, { text: string }>, tools: string[], child?: string) {
+  private call(system: string, history: OpenCodeStep[], step: Extract<OpenCodeStep, { text: string }>, tools: string[], child?: string, o: { model?: string; error?: string } = {}) {
     const [route, callType] = OPENCODE_ROUTES[this.wire];
+    const model = o.model ?? this.model();
     this.emit({
-      route, callType, model: this.model(), provider: "meta",
+      route, callType, model, provider: "meta",
       headers: {
-        "user-agent": "opencode/1.18.34 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14",
+        "user-agent": `opencode/${this.version} ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14`,
         ...(this.wire === "messages" ? { "anthropic-version": "2023-06-01" } : {}),
         "x-opencode-session-id": child ?? this.opts.sessionId,
         ...(child ? { "x-opencode-parent-session-id": this.opts.sessionId } : {}),
+        ...this.pluginHeaders(),
       },
-      request: this.request(system, structuredClone(history), tools),
+      request: { ...this.request(system, structuredClone(history), tools), model },
       response: this.response(step),
       outputChars: JSON.stringify(step).length,
+      error: o.error,
     });
   }
 
   private step(text: string, tools: ToolStep[], prefix: string): Extract<OpenCodeStep, { text: string }> {
-    return { text, calls: tools.map((t) => ({ id: `call_${prefix}_${this.toolSeq++}`, name: t.name, input: t.input, result: t.result, failed: !!t.failed })) };
+    return {
+      text,
+      calls: tools.map((t) => ({
+        // 1.18.35 numbers its calls `call-<uuid>`; 1.18.34's sessions went through providers that named them.
+        id: this.version === "1.18.35" ? `call-${deterministicId(`${this.opts.sessionId}:tool:${this.toolSeq++}`)}` : `call_${prefix}_${this.toolSeq++}`,
+        name: t.name,
+        // 1.18.35's shell tool also sends the directory it runs in.
+        input: this.version === "1.18.35" && t.name === "bash" && typeof t.input === "object" ? { ...(t.input as Obj), workdir: this.opts.cwd } : t.input,
+        result: t.result,
+        failed: !!t.failed,
+        exit: t.exit !== undefined ? t.exit : t.failed ? 1 : 0,
+      })),
+    };
   }
 
-  /** The user's prompt. `opencode run` re-quotes an argument that contains a space, as captured. */
-  prompt(text: string): this {
-    this.history.push({ user: text.includes(" ") ? `"${text.replace(/"/g, '\\"')}"` : text });
+  /**
+   * The prompt typed after an interrupt, when the upstream rejects the request: a failed call, as
+   * captured on 1.18.35 with a model the upstream did not know.
+   */
+  rejected(text: string, model: string, error: string): this {
+    this.history.push({ user: text });
+    this.call(this.system(), this.history, { text: "", calls: [] }, OPENCODE_TOOLS, undefined, { model, error });
+    return this;
+  }
+
+  /**
+   * A compaction, as 1.18.35 does it: one call with no tools asks a summarization agent for a summary of
+   * the conversation pasted into one message. The history then starts with a question and that summary,
+   * followed by the last `keep` steps as they were.
+   */
+  compact(summary: string, keep: number): this {
+    const pasted = this.history.map((s) => ("user" in s ? `[User]: ${s.user}` : `[Assistant]: ${s.text}`)).join("\n");
+    this.call(
+      "You are a context summarization agent. You are given a conversation between a user and an agent. Your goal is to produce a structured summary matching the format specified so another agent can continue the work.",
+      [{ user: `Here is the conversation so far:\n<conversation>\n${pasted}\n</conversation>` }],
+      { text: summary, calls: [] },
+      [],
+    );
+    this.history = [{ user: "What did we do so far?" }, { text: summary, calls: [] }, ...this.history.slice(-keep)];
+    return this;
+  }
+
+  /** The user's prompt. `opencode run` re-quotes an argument that contains a space, as captured; the server API does not. */
+  prompt(text: string, o: { quoted?: boolean } = {}): this {
+    this.history.push({ user: (o.quoted ?? this.version === "1.18.34") && text.includes(" ") ? `"${text.replace(/"/g, '\\"')}"` : text });
     return this;
   }
 
@@ -546,6 +642,14 @@ export const edit = (file: string): ToolStep => ({ name: "Edit", input: { file_p
 export const read = (file: string): ToolStep => ({ name: "Read", input: { file_path: file }, result: "1\t// …file contents…" });
 
 // OpenCode's tools: lowercase names, camelCase arguments, and output with no exit code.
-export const ocBash = (command: string, result: string): ToolStep => ({ name: "bash", input: { command, description: command.split(" ").slice(0, 2).join(" ") }, result });
+/** An OpenCode shell command. Its exit code reaches the router only through the plugin: a command that exits non-zero is not a tool that threw, so no format flags it. */
+export const ocBash = (command: string, result: string, o: { exit?: number | null } = {}): ToolStep => ({
+  name: "bash", input: { command, description: command.split(" ").slice(0, 2).join(" ") }, result, ...("exit" in o ? { exit: o.exit } : {}),
+});
 export const ocEdit = (file: string): ToolStep => ({ name: "edit", input: { filePath: file, oldString: "a", newString: "b" }, result: "Edit applied successfully." });
+/** A command OpenCode 1.18.35 cut off when the user interrupted: no output, no exit code. */
+export const ocAborted = (command: string): ToolStep => ({
+  name: "bash", input: { command, description: command.split(" ").slice(0, 2).join(" ") },
+  result: "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>", exit: null,
+});
 export const ocRead = (file: string): ToolStep => ({ name: "read", input: { filePath: file }, result: `<path>${file}</path>\n<type>file</type>\n<content>\n1: …\n</content>` });

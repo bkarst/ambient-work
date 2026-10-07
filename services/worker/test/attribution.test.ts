@@ -4,8 +4,9 @@ import { apiKey, call, membership, providerAccount, session, signal, task, team,
 import { eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { AttributionError, reattribute } from "../src/attribution";
+import type { CallRecord } from "../src/record";
 import { unattributed } from "../src/replay/scenarios";
-import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
+import { bash, ClaudeCodeSim, CodexSim, edit } from "../src/replay/sim";
 import { replay, useDatabase } from "./db";
 
 const db = useDatabase();
@@ -38,6 +39,8 @@ describe("re-attribution", () => {
     expect(t.estimatedCost).toBeCloseTo(records.reduce((n, r) => n + r.cost, 0), 8);
     expect((await db.select().from(turn))[0].taskId).toBe(t.id);
     expect(await db.$count(call, eq(call.taskId, t.id))).toBe(records.length);
+    // The calls count under that board too, not under the person's default team.
+    expect(await db.$count(call, eq(call.teamId, board.id))).toBe(records.length);
 
     // The key is remembered: the next session on it has a person from the start.
     const later = new ClaudeCodeSim({ sessionId: "5f0c2a9e-5555-4c0a-9d6e-000000000055", litellmUserId: null, litellmTeamId: null, cwd: "/home/ci/job2" });
@@ -106,6 +109,33 @@ describe("plan users on the org's enrollment token", () => {
     expect(board.keyPrefix).toBe("SID");
     expect(tasks.every((t) => t.ownerId === noor.id && t.teamId === board.id)).toBe(true);
     expect(await db.$count(team)).toBe(3);
+  });
+
+  it("knows whose a call is when its body never reached the worker", async () => {
+    const [payments] = await db.select().from(team).where(eq(team.keyPrefix, "PAY"));
+    const [noor] = await db.insert(user).values({ orgId: payments.orgId, email: "noor@acme.test", name: "Noor Haddad", defaultTeamId: payments.id }).returning();
+    // The callback withheld every body, because it could not check them for secrets.
+    const withheld = (records: CallRecord[]) => records.map((r) => ({ ...r, payload: null }));
+    const first = plan("5f0c2a9e-5555-4c0a-9d6e-000000000063");
+    first.prompt("Fix the failing test in calc.").agent("", [edit("calc.py")]).agent("Fixed.");
+    await replay(db, withheld(first.records));
+    const id = first.records[0].account_uuid!;
+    expect(await db.select().from(call)).toEqual(first.records.map(() => expect.objectContaining({ userId: null, accountProvider: "anthropic", providerAccountId: id })));
+
+    // So the calls can be given to the person once the account is tied to them,
+    const account = { provider: "anthropic" as const, id };
+    const done = await db.transaction((tx) => reattribute(tx, payments.orgId, { account, litellmUserId: "ambient-work-enrollment", keyHash: null }, { userId: noor.id, teamId: payments.id }, "installer"));
+    expect(done).toMatchObject({ calls: first.records.length });
+    // and the next ones are theirs on arrival, Codex's too, whose account comes in a header.
+    const second = plan("5f0c2a9e-5555-4c0a-9d6e-000000000064");
+    second.prompt("Now add a subtract function.").agent("Added.");
+    const codex = new CodexSim({ sessionId: "0199a1b2-5555-7c0a-9d6e-000000000065", litellmUserId: "ambient-work-enrollment", litellmTeamId: null, cwd: "/Users/noor/src/side-project" });
+    codex.prompt("Bump the lockfile.").agent("Bumped.");
+    const chatgpt = codex.records[0].headers["chatgpt-account-id"];
+    await db.insert(providerAccount).values({ orgId: payments.orgId, userId: noor.id, provider: "openai", accountId: chatgpt, source: "installer" });
+    await replay(db, withheld([...second.records, ...codex.records]));
+    expect(await db.$count(call, isNull(call.userId))).toBe(0);
+    expect(await db.$count(call, eq(call.providerAccountId, chatgpt))).toBe(codex.records.length);
   });
 
   it("does not tie the shared key itself to anyone", async () => {

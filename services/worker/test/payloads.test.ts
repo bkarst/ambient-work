@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call, org, signal, task, turn } from "@ambient/db";
+import { call, hookEvent, org, signal, task, turn, user } from "@ambient/db";
 import { eq, isNotNull } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pickAdapter } from "../src/adapters";
@@ -227,13 +227,16 @@ describe("the vault, the engine and retention", () => {
     const records = await store(flakyLoginTest());
     const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
     const signals = await db.$count(signal);
+    // A hook event no worker took holds prompt text too.
+    const [dana] = await db.select().from(user).where(eq(user.email, "dana@acme.test"));
+    await db.insert(hookEvent).values({ orgId: dana.orgId, userId: dana.id, harness: "claude_code", externalSessionId: "s-rc", kind: "prompt", eventId: "e-1", data: { prompt: "Fix it" }, at: new Date() });
 
     // A day short of the 30-day default: nothing goes.
-    expect(await sweepRetention(db, vault, new Date(Date.now() + 29 * DAY))).toEqual({ payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0 });
+    expect(await sweepRetention(db, vault, new Date(Date.now() + 29 * DAY))).toEqual({ payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0, hookEvents: 0 });
     expect(await files()).toHaveLength(records.length);
 
     const month = await sweepRetention(db, vault, new Date(Date.now() + 32 * DAY));
-    expect(month).toMatchObject({ payloadObjects: records.length, turnsCleared: 2, callsDeleted: 0 });
+    expect(month).toMatchObject({ payloadObjects: records.length, turnsCleared: 2, callsDeleted: 0, hookEvents: 1 });
     expect(await files()).toHaveLength(0);
     expect(await db.$count(call, isNotNull(call.payloadPointer))).toBe(0);
     expect(await db.select({ p: turn.promptText, r: turn.lastAssistantText, ptr: turn.promptPointer }).from(turn)).toEqual([

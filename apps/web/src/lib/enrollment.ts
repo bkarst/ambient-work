@@ -9,6 +9,7 @@ import { AttributionError, reattribute } from "@ambient/worker/attribution";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
+import { issueHookToken } from "./hooks";
 import { devAuthEnabled } from "./viewer";
 
 /** The token plan users' harnesses send, or null when the deployment has none. Development has a fixed one. */
@@ -42,6 +43,8 @@ export const enrollSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()),
   name: z.string().trim().max(100).optional(),
   accounts: z.array(accountSchema).min(1).max(4),
+  /** Set when this machine is to capture through hooks: the person gets a hook token for it, named after the machine. */
+  hooks: z.object({ machine: z.string().trim().max(100) }).optional(),
 });
 
 /**
@@ -75,8 +78,10 @@ export async function enroll(input: z.input<typeof enrollSchema>) {
         totals.sessions += done.sessions;
         totals.tasks += done.tasks;
       }
-      await tx.insert(auditLog).values({ orgId: o.id, actorId: person.id, action: created ? "enroll.new" : "enroll", target: person.email, details: { accounts: data.accounts.map((a) => a.provider), ...totals } });
-      return { email: person.email, name: person.name, created, ...totals };
+      // Returned this once; only its hash is kept.
+      const hookToken = data.hooks ? await issueHookToken(tx, o.id, person.id, data.hooks.machine) : undefined;
+      await tx.insert(auditLog).values({ orgId: o.id, actorId: person.id, action: created ? "enroll.new" : "enroll", target: person.email, details: { accounts: data.accounts.map((a) => a.provider), hooks: !!data.hooks, ...totals } });
+      return { email: person.email, name: person.name, created, ...totals, ...(hookToken ? { hookToken } : {}) };
     });
   } catch (err) {
     if (err instanceof AttributionError) throw new EnrollError(err.message, 409);
@@ -85,9 +90,9 @@ export async function enroll(input: z.input<typeof enrollSchema>) {
 }
 
 /** The line a person pastes into a terminal to connect their machine. */
-export function installCommand(dashboardUrl: string): string | null {
+export function installCommand(dashboardUrl: string, opts: { hooksOnly?: boolean } = {}): string | null {
   const token = enrollmentToken();
-  return token ? `curl -fsSL ${dashboardUrl.replace(/\/+$/, "")}/install | sh -s -- --token ${token}` : null;
+  return token ? `curl -fsSL ${dashboardUrl.replace(/\/+$/, "")}/install | sh -s -- --token ${token}${opts.hooksOnly ? " --hooks-only" : ""}` : null;
 }
 
 /** The accounts tied to a person, with what the router last saw from each. */

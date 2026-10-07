@@ -20,7 +20,7 @@ import {
   type Tx,
 } from "@ambient/db";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { outerDir, pickAdapter, type HarnessAdapter, type ProviderAccount, type SessionRef } from "./adapters";
+import { outerDir, pickAdapter, reportedContext, withReportedExitCodes, type HarnessAdapter, type ProviderAccount, type SessionRef } from "./adapters";
 import { DEFAULT_ENROLLMENT_USER_ID, DEFAULT_SYSTEM_USER_ID, type ModelConfig } from "./config";
 import { deltaPayload, wholePayload, type StoredPayload } from "./payload-delta";
 import type { PayloadVault } from "./payload-vault";
@@ -35,7 +35,7 @@ import { advance, newTurnPrompt, type Advance } from "./turns";
 
 const SUMMARY_DEBOUNCE_MS = 60 * 1000;
 const SUMMARY_MIN_INTERVAL_MS = 5 * 60 * 1000;
-const PROMPT_LIMIT = 8000;
+export const PROMPT_LIMIT = 8000;
 const OVERHEAD_KINDS: readonly string[] = ["summarizer", "segmenter", "planning"] satisfies OverheadKind[];
 
 export interface ProcessDeps {
@@ -69,8 +69,8 @@ export interface ProcessResult {
   existing?: { orgId: string; pointer: string | null };
 }
 
-type SessionRow = typeof session.$inferSelect;
-type TaskRow = typeof task.$inferSelect;
+export type SessionRow = typeof session.$inferSelect;
+export type TaskRow = typeof task.$inferSelect;
 /** Whose call it is, as far as the key and what an admin has mapped can say. A call can have a team and no person, or neither. */
 interface Identity {
   orgId: string;
@@ -164,6 +164,7 @@ async function insertCall(tx: Tx, record: CallRecord, who: Identity, account: Pr
       providerAccountId: account?.id,
       model: record.model,
       provider: record.provider,
+      route: record.route,
       inputTokens: record.input_tokens,
       outputTokens: record.output_tokens,
       cacheReadTokens: record.cache_read_tokens,
@@ -218,21 +219,31 @@ function planPayload(c: CallContext, vault: PayloadVault | null): { pointer: str
   return { pointer, stored, position: { ...c.moved.mark!, ...(position ? { stored: { ...position, ptr: pointer } } : {}) } };
 }
 
-/** Working directory, branch and repository, as far as the harness says. */
-function readWorkContext(c: CallContext): void {
-  if (c.auxiliary) return;
+/**
+ * Working directory, branch and repository, as far as the harness says. A plugin's report of the branch
+ * and the repository (OpenCode's) outranks what the conversation shows; without one, the directory's
+ * name stands in for the repository until git output names it.
+ * @returns the repository, when it was reported outright
+ */
+function readWorkContext(c: CallContext): string | null {
+  if (c.auxiliary) return null;
   const ctx = c.adapter.context(c.transcript);
+  const reported = reportedContext(c.record);
   // The outermost directory seen stands for the session: the others are the agent moving about inside it.
   if (ctx.cwd) c.s.cwd = c.s.cwd ? outerDir(c.s.cwd, ctx.cwd) : ctx.cwd;
-  if (ctx.branch) c.s.branch = ctx.branch;
+  const branch = reported.branch ?? ctx.branch;
+  if (branch) c.s.branch = branch;
+  const repo = reported.repo ?? ctx.repo ?? null;
+  if (repo) c.s.repo = repo;
   c.s.repo ??= c.s.cwd?.split("/").filter(Boolean).pop() ?? null;
+  return repo;
 }
 
 /** The prompt that opens a new turn with this call, or null when the call belongs to the turn already open. */
 async function newPrompt(c: CallContext): Promise<{ prompt: string | null; externalTurnId: string | null }> {
   // Subagent calls roll up into the parent's turn; only the main conversation starts turns.
   if (c.auxiliary || c.ref.agentId) return { prompt: null, externalTurnId: null };
-  let prompt = newTurnPrompt(c.transcript.messages, c.moved.fresh, c.adapter);
+  let prompt = newTurnPrompt(c.transcript.messages, c.moved.fresh, c.adapter, { besideToolResults: c.adapter.promptsBesideToolResults });
   // Where the harness numbers its own turns, that decides the boundary and the message shape only
   // supplies the prompt text.
   const externalTurnId = c.adapter.turnId?.(c.record, c.payload.request) ?? null;
@@ -327,9 +338,12 @@ async function attachCall(c: CallContext, found: Extraction, pointer: string | n
     .where(eq(turn.id, s.currentTurnId));
 }
 
-/** Brings the task up to date with the call: what it is, where it stands, what it cost, when to summarize it. */
-async function updateTask(c: CallContext, current: TaskRow, found: Extraction): Promise<void> {
-  const { tx, s, at } = c;
+/**
+ * Brings a task up to date with new work on it: what it is, where it stands, what it cost, when to
+ * summarize it. Hook events (hooks.ts) go through it too.
+ */
+/** `found.signals` is only counted: any new evidence means the status is worked out again. */
+export async function updateTask(tx: Tx, s: SessionRow, at: Date, current: TaskRow, found: { hasWork: boolean; repo: string | null; signals: readonly unknown[] }): Promise<void> {
   const patch: Partial<TaskRow> = {};
   if (found.hasWork && current.type === "question") patch.type = "task";
   if (s.branch && !current.branches.includes(s.branch)) patch.branches = [...current.branches, s.branch];
@@ -352,6 +366,7 @@ async function saveSession(c: CallContext, position: Position | undefined): Prom
     .update(session)
     .set({
       cwd: s.cwd, branch: s.branch, repo: s.repo, turnCount: s.turnCount, providerAccountId: s.providerAccountId,
+      harnessVersion: c.adapter.version?.(c.record) ?? s.harnessVersion,
       currentTaskId: s.currentTaskId, currentTurnId: s.currentTurnId,
       highWater: position ? { ...s.highWater, [c.agentKey]: position } : s.highWater,
       lastCallAt: previousCallAt && previousCallAt > at ? previousCallAt : at,
@@ -361,9 +376,10 @@ async function saveSession(c: CallContext, position: Position | undefined): Prom
 
 export async function processCall(db: Db, record: CallRecord, payload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
   const overhead = overheadKind(record, deps.systemUserId ?? DEFAULT_SYSTEM_USER_ID);
-  // Parsing the bodies needs nothing from the database, so it happens before the lock is taken.
-  const adapter = payload && !overhead ? pickAdapter(record, payload.request) : null;
-  const transcript = adapter && payload ? adapter.transcript(record, payload.request) : null;
+  // Parsing the bodies needs nothing from the database, so it happens before the lock is taken. The
+  // harness is known from the record alone, so a call whose body never arrived still names its account.
+  const adapter = overhead ? null : pickAdapter(record, payload?.request);
+  const transcript = adapter && payload ? withReportedExitCodes(adapter.transcript(record, payload.request), record) : null;
   const ref = adapter && payload && transcript ? adapter.session(record, payload.request, transcript) : null;
   // So does asking the model about the prompt: a slow answer never holds up the session.
   const hint = adapter && transcript && ref && deps.model ? await sameTaskHint(db, adapter, transcript, ref, deps.model).catch(() => null) : null;
@@ -371,7 +387,7 @@ export async function processCall(db: Db, record: CallRecord, payload: Payload |
     const who = await resolveIdentity(tx, record);
     const at = new Date(record.ended_at ?? record.started_at);
     const startedAt = new Date(record.started_at);
-    const account = (payload && adapter?.account?.(record, payload.request)) || null;
+    const account = adapter?.account?.(record, payload?.request) || null;
     if (!who.userId && account && record.litellm_user_id === (deps.enrollmentUserId ?? DEFAULT_ENROLLMENT_USER_ID)) await identifyByAccount(tx, who, account);
 
     // Cost capture comes first, and for some calls it is all there is.
@@ -406,13 +422,15 @@ export async function processCall(db: Db, record: CallRecord, payload: Payload |
     const c: CallContext = { tx, record, payload, callId, at, startedAt, adapter, transcript, ref, s, previousCallAt, auxiliary, agentKey, moved, hint };
 
     const { pointer, stored, position } = planPayload(c, vault);
-    readWorkContext(c);
+    const reportedRepo = readWorkContext(c);
     const { prompt, externalTurnId } = await newPrompt(c);
     if (prompt) await openTurn(c, prompt, externalTurnId, pointer);
     const { current, rules } = await currentTask(c);
     const found = await recordSignals(c, rules);
+    // A repository reported outright is as good as one git output named.
+    if (reportedRepo && !found.repo) found.repo = reportedRepo;
     await attachCall(c, found, pointer);
-    if (current) await updateTask(c, current, found);
+    if (current) await updateTask(tx, s, at, current, found);
     await saveSession(c, position);
 
     return {

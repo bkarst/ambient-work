@@ -1,6 +1,6 @@
 // The spec's key scenarios (§ Users and key scenarios) as scripted sessions against the dev seed.
 import type { CallRecord } from "../record";
-import { bash, ClaudeCodeSim, CodexSim, edit, ocBash, ocEdit, ocRead, OpenCodeSim, read, sh, type OpenCodeWire } from "./sim";
+import { bash, ClaudeCodeSim, CodexSim, edit, ocAborted, ocBash, ocEdit, ocRead, OpenCodeSim, read, sh, type OpenCodeWire } from "./sim";
 
 const PAYMENTS = "/Users/dana/src/payments-api";
 const STORE = "/Users/sam/src/storefront";
@@ -82,6 +82,45 @@ export function webhookRetry(wire: OpenCodeWire = "responses"): CallRecord[] {
   return s.records;
 }
 
+const OC_DEMO = "/Users/lee/src/oc-demo";
+
+/**
+ * An OpenCode 1.18.35 session through Ambient Work's plugin, after the ones captured on Oct 6, 2026, one per wire format:
+ * the plugin reports the branch, the repository and each command's exit code, which the conversation
+ * never shows. Two prompts, a compaction, a third prompt, a prompt interrupted mid-command, and a
+ * prompt the upstream rejected. Pass `plugin: false` for the same session without the plugin.
+ */
+export function averageFix(o: { plugin?: boolean; wire?: OpenCodeWire } = {}): CallRecord[] {
+  const s = new OpenCodeSim({
+    sessionId: "ses_eeb9c4e29ffekdlC1uqJ000008", litellmUserId: "user-lee", litellmTeamId: "team-payments", cwd: OC_DEMO, version: "1.18.35", wire: o.wire,
+    ...(o.plugin === false ? {} : { plugin: { repo: "acme/oc-demo" } }),
+  });
+  s.prompt("The test fails. Run it with: python3 -m unittest -q   Then fix stats.py so it passes, run the test again, create a branch named fix-average with git, and commit the fix.")
+    .agent("", [ocRead(`${OC_DEMO}/stats.py`), ocRead(`${OC_DEMO}/test_stats.py`)])
+    .agent("", [ocBash("python3 -m unittest -q test_stats.py", "F\n======================================================================\nFAIL: test_average (test_stats.TestStats.test_average)\n----------------------------------------------------------------------\nAssertionError: 3.0 != 4\n\nFAILED (failures=1)\n", { exit: 1 })])
+    .agent("The divisor is off by one.", [ocEdit(`${OC_DEMO}/stats.py`)])
+    .agent("", [ocBash("python3 -m unittest -q test_stats.py", "----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n", { exit: 0 })])
+    .agent("The test passes now.")
+    .prompt("Now add a function median(values) to stats.py with a test for it in test_stats.py, run the tests, and commit.")
+    .agent("", [ocEdit(`${OC_DEMO}/stats.py`), ocEdit(`${OC_DEMO}/test_stats.py`)])
+    // With stderr thrown away, unittest prints nothing either way: only the exit code tells.
+    .agent("", [ocBash("python3 -m unittest -q 2>/dev/null", "(no output)", { exit: 1 })])
+    .agent("The median of an even count was wrong.", [ocEdit(`${OC_DEMO}/stats.py`)])
+    .agent("", [ocBash("python3 -m unittest -q 2>/dev/null", "(no output)", { exit: 0 })])
+    .agent("", [ocBash("git checkout -b fix-average", "Switched to a new branch 'fix-average'\n", { exit: 0 })])
+    .onBranch("fix-average")
+    .agent("", [ocBash('git add stats.py test_stats.py && git commit -m "Fix average; add median"', "[fix-average c20feea] Fix average; add median\n 2 files changed, 9 insertions(+), 1 deletion(-)\n", { exit: 0 })])
+    .agent("Done. The fix is committed on the `fix-average` branch.")
+    .compact("## Objective\nFix stats.py, add median() with a test, commit on fix-average.\n## Done\nBoth committed; tests pass.", 4)
+    .prompt("Run the tests once more and tell me how many passed.")
+    .agent("", [ocBash("python3 -m unittest -q", "----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nOK\n", { exit: 0 })])
+    .agent("All 2 tests passed.")
+    .prompt("Run this shell command exactly: sleep 40 && echo finished   Then reply with the word done.")
+    .agent("", [ocAborted("sleep 40 && echo finished")])
+    .rejected("Say hello.", "ambient/no-such-model", 'litellm.BadRequestError: OpenrouterException - {"error":{"message":"ambient/no-such-model is not a valid model ID","code":400}}');
+  return s.records;
+}
+
 /** A key that maps to no user: lands in the Unattributed queue, never on a board. */
 export function unattributed(): CallRecord[] {
   const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-5555-4c0a-9d6e-000000000005", litellmUserId: null, litellmTeamId: null, cwd: "/home/ci/job" });
@@ -103,5 +142,5 @@ export function planUser(): CallRecord[] {
   return s.records;
 }
 
-export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, unattributed, planUser };
+export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, averageFix, unattributed, planUser };
 export type ScenarioName = keyof typeof SCENARIOS;

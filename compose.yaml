@@ -131,6 +131,8 @@ services:
       # Records the stream could not take are buffered here until it can.
       AMBIENT_STATE_DIR: /state
       AMBIENT_CALLBACK_METRICS_PORT: "9464"
+      # Where the auth hook asks whether a personal router key is good (router/dev_auth.py).
+      AMBIENT_DASHBOARD_URL: http://web:3000
     volumes:
       - secrets:/run/ambient:ro
       - ./deploy/with-secrets.sh:/deploy/with-secrets.sh:ro

@@ -64,6 +64,20 @@
       "when": 1791317394645,
       "tag": "0008_slippery_king_bedlam",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1791328943646,
+      "tag": "0009_hook_capture",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1791344003960,
+      "tag": "0010_harness_version_and_route",
+      "breakpoints": true
     }
   ]
 }

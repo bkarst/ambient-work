@@ -297,7 +297,10 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
                   <p key={s.sessionId} className="flex items-center gap-1.5">
                     <HarnessBadge harness={s.harness} />
                     <span>{s.userName ?? "Unattributed"}</span>
-                    <span className="num text-meta text-faint">{clock(s.firstCallAt)} · linked by {s.method}</span>
+                    <span className="num text-meta text-faint">
+                      {clock(s.firstCallAt)} · linked by {s.method}
+                      {s.capturedBy === "hooks" ? " · captured through hooks" : ""}
+                    </span>
                   </p>
                 ))
               ) : (

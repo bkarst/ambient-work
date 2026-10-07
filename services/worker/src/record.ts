@@ -26,6 +26,8 @@ export const callRecordSchema = z.object({
   litellm_team_id: nullableString,
   litellm_org_id: nullableString,
   headers: z.record(z.string(), z.string()).default({}),
+  /** The Claude account of a Claude Code plan session, lifted out of the body so it outlives a withheld one. */
+  account_uuid: nullableString,
   /** Set when the product's own client tagged the call, such as "summarizer". Trusted only under the system key. */
   overhead: nullableString,
   /** Pointer into payload storage, or null in no-storage mode. */

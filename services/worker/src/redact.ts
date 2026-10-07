@@ -3,7 +3,9 @@
 // (router/ambient_work_callback/redact.py) and masks before anything is stored; the worker masks
 // again whatever it writes and sends, since replays and tests bypass the callback, and summarizer
 // output. Both test suites run the vectors beside the rules.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 interface RuleDoc {
   mask: string;
@@ -12,7 +14,17 @@ interface RuleDoc {
   rules: { kind: string; pattern: string; group: number; literals: string[]; lowered?: boolean; generated?: boolean }[];
 }
 
-const doc = JSON.parse(readFileSync(new URL("../../../packages/redaction/rules.json", import.meta.url), "utf8")) as RuleDoc;
+/**
+ * The rules file beside this one in the repository. The dashboard also masks with this file, and its
+ * bundler may move the code; from there the app's own directory, two levels below the repository
+ * root like the worker's, still finds it.
+ */
+function rulesFile(): string {
+  const beside = new URL("../../../packages/redaction/rules.json", import.meta.url);
+  return beside.protocol === "file:" && existsSync(beside) ? fileURLToPath(beside) : path.resolve(process.cwd(), "../../packages/redaction/rules.json");
+}
+
+const doc = JSON.parse(readFileSync(rulesFile(), "utf8")) as RuleDoc;
 // `d` reports where each group matched, which is how a secret inside a longer match is cut out.
 const RULES = doc.rules.map((r) => ({ ...r, pattern: new RegExp(r.pattern, "dg") }));
 

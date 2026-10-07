@@ -55,7 +55,7 @@ describe("the product's own calls", () => {
     model: "small-model", provider: "openrouter", input_tokens: 600, output_tokens: 80, cache_read_tokens: 0, cache_write_tokens: 0,
     cost: 0.0004, started_at: "2026-10-06T10:00:00.000Z", ended_at: "2026-10-06T10:00:02.000Z",
     key_hash: "hash-system", key_alias: null, litellm_user_id: "ambient-work-system", litellm_team_id: null, litellm_org_id: null,
-    headers: { "user-agent": "node" }, overhead: "summarizer", payload_ref: null, error: null,
+    headers: { "user-agent": "node" }, account_uuid: null, overhead: "summarizer", payload_ref: null, error: null,
     payload: {
       request: { model: "small-model", messages: [{ role: "system", content: "You maintain the title" }, { role: "user", content: "Current title: Fix the login test" }] },
       response: { choices: [{ message: { role: "assistant", content: "{}" } }] },

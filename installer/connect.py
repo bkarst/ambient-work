@@ -2,39 +2,153 @@
 """Connects the coding agents on this machine to Ambient Work.
 
     connect.py --router URL --dashboard URL --token TOKEN     connect, then tell the dashboard who you are
+    connect.py ... --hooks-only                                capture Claude Code through its hooks instead
+    connect.py ... --key awk_...                               also connect OpenCode, with your personal router key
     connect.py status --router URL --dashboard URL --token TOKEN
     connect.py disconnect                                      undo every change this made
 
 It finds Claude Code and Codex, points each at the router, and registers the account each is signed
-in to, so your work shows up under your name with nothing for an admin to do. It needs Python 3.8
-or later and nothing else.
+in to, so your work shows up under your name with nothing for an admin to do. OpenCode runs on the
+org's provider keys, so it needs a router key of your own, made on the Setup page and given with
+--key: OpenCode's Anthropic and OpenAI providers are pointed at the router with it, and a small
+plugin (~/.config/opencode/plugins/ambient-work.js) adds each command's exit code and the branch to
+what OpenCode sends the router. It needs Python 3.8 or later and nothing else.
+
+Claude Code's Remote Control does not work through the router. With --hooks-only, Claude Code keeps
+talking to Anthropic directly, and this file copies itself to `~/.claude/hooks/` and runs on Claude
+Code's hooks (`connect.py hook`): it sends the dashboard each prompt, what each shell command and
+file edit did, the agent's closing reply, and the tokens each model request used, read from the
+session's own record on this machine. A file edit is reported by its path only.
 
 What it reads: which account each agent is signed in to (an ID and your email). It never reads or
-sends a password, an API key or a login token. What it writes: `~/.claude/settings.json` and
-`~/.codex/config.toml`, each backed up first, and its own notes in `~/.ambient-work/`.
+sends a password, an API key or a login token. What it writes: `~/.claude/settings.json`,
+`~/.codex/config.toml` and `~/.config/opencode/opencode.json`, each backed up first, OpenCode's
+plugin, and its own notes in `~/.ambient-work/`.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import json
 import os
+import re
 import shutil
+import socket
+import subprocess
 import sys
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 HEADER = "x-litellm-api-key"
 BEGIN = "# >>> ambient-work (managed by the Ambient Work install command; `connect.py disconnect` removes it)"
 END = "# <<< ambient-work"
 KEPT = "# ambient-work kept: "
 CLAUDE_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH")
+HOOK_SCRIPT = "ambient-work.py"
+# OpenCode's built-in providers the router stands in for, and the wire format each speaks. Neither is
+# Chat Completions, where OpenCode sends no cache hints and the same work costs several times more.
+OPENCODE_PROVIDERS = (("anthropic", "Messages"), ("openai", "Responses"))
+# The OpenCode releases a real session was captured from and checked against.
+OPENCODE_VERIFIED = ("1.18.34", "1.18.35")
+# The tools whose results say anything about where a task stands; the hook is not run for the others.
+SHELL_TOOLS = ("Bash",)
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+TOOL_MATCHER = "|".join(SHELL_TOOLS + EDIT_TOOLS)
+# (event, tool matcher, in the background). Background hooks never keep Claude Code waiting, but it
+# starts them a second or more late and in no fixed order (2.1.292). The prompt's runs in the
+# foreground, a tenth of a second before the request goes out, so a turn's prompt is always queued
+# ahead of everything in the turn. The two that fire as a session stops run in the foreground too,
+# since Claude Code does not wait for background hooks when it exits. Foreground hooks only write to
+# disk and leave the sending to a detached process.
+CLAUDE_HOOKS = (
+    ("SessionStart", None, True),
+    ("UserPromptSubmit", None, False),
+    ("PostToolUse", TOOL_MATCHER, True),
+    ("PostToolUseFailure", TOOL_MATCHER, True),
+    ("Stop", None, False),
+    ("SessionEnd", None, False),
+)
+TEXT_LIMIT = 20_000
+
+# OpenCode's plugin, written to ~/.config/opencode/plugins/. OpenCode keeps a shell command's exit code
+# out of what it sends the model, and names no branch; this adds both to each request it sends the
+# router, with the repository as git names it. Headers go to the router only, never to a provider.
+OPENCODE_PLUGIN = """// Ambient Work (written by its install command; `connect.py disconnect` removes it).
+// Adds to each request OpenCode sends the router what the model never sees: the exit code of each
+// shell command the agent ran, and the branch and repository the session works in.
+const ROUTER = __ROUTER__
+
+function repoName(remote) {
+  let path
+  if (remote.includes("://")) {
+    try {
+      const url = new URL(remote)
+      if (!url.hostname) return ""
+      path = url.pathname
+    } catch {
+      return ""
+    }
+  } else if (remote.includes(":") && !remote.startsWith("/") && !remote.startsWith(".")) {
+    path = remote.slice(remote.indexOf(":") + 1)
+  } else {
+    return ""
+  }
+  const parts = path.split("/").filter(Boolean)
+  if (parts.length < 2) return ""
+  return `${parts[parts.length - 2]}/${parts[parts.length - 1].replace(/\\.git$/, "")}`
+}
+
+const printable = (value) => (/^[\\x20-\\x7e]{1,200}$/.test(value) ? value : "")
+
+export const AmbientWork = async ({ $, directory }) => {
+  const exits = new Map()
+  const git = async (...args) => {
+    try {
+      return (await $`git -C ${directory} ${args}`.quiet().nothrow().text()).trim()
+    } catch {
+      return ""
+    }
+  }
+  return {
+    "tool.execute.after": async (input, output) => {
+      const code = output?.metadata?.exit
+      if (typeof code !== "number" || !input?.callID) return
+      const seen = exits.get(input.sessionID) ?? []
+      seen.push([input.callID, code])
+      exits.set(input.sessionID, seen.slice(-32))
+    },
+    "chat.headers": async (input, output) => {
+      try {
+        if (!String(input?.provider?.options?.baseURL ?? "").startsWith(ROUTER)) return
+        const seen = exits.get(input.sessionID)
+        if (seen?.length) output.headers["x-ambient-work-exit-codes"] = JSON.stringify(Object.fromEntries(seen))
+        const branch = printable(await git("rev-parse", "--abbrev-ref", "HEAD"))
+        if (branch && branch !== "HEAD") output.headers["x-ambient-work-branch"] = branch
+        const repo = printable(repoName(await git("config", "--get", "remote.origin.url")))
+        if (repo) output.headers["x-ambient-work-repo"] = repo
+      } catch {
+        // Never in the way of a request.
+      }
+    },
+  }
+}
+"""
+
+
+def opencode_plugin(router: str) -> str:
+    return OPENCODE_PLUGIN.replace("__ROUTER__", json.dumps(router))
+
+
+OUTPUT_LIMIT = 8_000
+OUTBOX_LIMIT = 20 * 1024 * 1024
 
 
 class Skip(Exception):
@@ -110,8 +224,33 @@ def detect_codex(home: Path) -> Agent:
     return Agent("codex", "Codex", installed, login, home / ".codex" / "config.toml")
 
 
+def opencode_dir(home: Path) -> Path:
+    """Where OpenCode reads its global config: under XDG_CONFIG_HOME when set for this home."""
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(xdg) if xdg and home == Path.home() else home / ".config") / "opencode"
+
+
+def opencode_version() -> str:
+    """The release of the OpenCode on PATH, or "" if there is none or it does not say."""
+    binary = shutil.which("opencode")
+    if not binary:
+        return ""
+    try:
+        done = subprocess.run([binary, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    found = re.search(r"\b(\d+\.\d+\.\d+)\b", done.stdout)
+    return found.group(1) if found else ""
+
+
+def detect_opencode(home: Path) -> Agent:
+    # OpenCode signs in to no provider of ours: it runs on a personal router key, given with --key.
+    installed = bool(shutil.which("opencode")) or opencode_dir(home).exists() or (home / ".opencode" / "bin" / "opencode").exists()
+    return Agent("opencode", "OpenCode", installed, Login("router-key"), opencode_dir(home) / "opencode.json")
+
+
 def detect(home: Path) -> List[Agent]:
-    return [detect_claude(home), detect_codex(home)]
+    return [detect_claude(home), detect_codex(home), detect_opencode(home)]
 
 
 # -- writing -------------------------------------------------------------------------------------
@@ -136,10 +275,17 @@ def merge_headers(existing: str, token: str) -> str:
     return "\n".join(kept + [f"{HEADER}: Bearer {token}"])
 
 
-def connect_claude(agent: Agent, router: str, token: str, state: Dict[str, Any], dry_run: bool) -> List[str]:
+def claude_settings(agent: Agent) -> Dict[str, Any]:
     settings = read_json(agent.config) if agent.config.exists() else {}
     if agent.config.exists() and not settings and agent.config.read_text(encoding="utf-8").strip() not in ("", "{}"):
         raise Skip(f"{agent.config} is not valid JSON; fix it and run this again")
+    return settings
+
+
+def connect_claude(agent: Agent, router: str, token: str, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    settings = claude_settings(agent)
+    # Hooks from an earlier --hooks-only run go: the router captures these sessions now.
+    unhooked = drop_hooks(settings, agent.config.parent.parent, state, dry_run)
     env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
     # Any of these replaces the plan login, and the work would then be billed to whoever owns that key.
     blockers = [name for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN") if env.get(name) or os.environ.get(name)]
@@ -149,7 +295,7 @@ def connect_claude(agent: Agent, router: str, token: str, state: Dict[str, Any],
         raise Skip(f"{', '.join(blockers)} is set, which replaces your plan sign-in. Remove it, or ask an admin for a personal router key")
 
     wanted = {"ANTHROPIC_BASE_URL": router, "ANTHROPIC_CUSTOM_HEADERS": merge_headers(str(env.get("ANTHROPIC_CUSTOM_HEADERS") or ""), token), "ENABLE_TOOL_SEARCH": "true"}
-    if all(env.get(k) == v for k, v in wanted.items()):
+    if all(env.get(k) == v for k, v in wanted.items()) and not unhooked:
         return ["already connected"]
     # What was there before, kept once, so that disconnect puts it back.
     state.setdefault("claude", {name: env.get(name) for name in CLAUDE_ENV})
@@ -158,11 +304,8 @@ def connect_claude(agent: Agent, router: str, token: str, state: Dict[str, Any],
     return [f"{'would write' if dry_run else 'wrote'} {agent.config}", "tool search is on, so each request stays the size it is without the router"]
 
 
-def disconnect_claude(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
-    before = state.pop("claude", None)
-    if before is None or not agent.config.exists():
-        return []
-    settings = read_json(agent.config)
+def restore_env(settings: Dict[str, Any], before: Dict[str, Any]) -> None:
+    """Puts back the variables pointing Claude Code at the router as they were before."""
     env = dict(settings.get("env") or {})
     for name in CLAUDE_ENV:
         if before.get(name) is None:
@@ -173,8 +316,84 @@ def disconnect_claude(agent: Agent, state: Dict[str, Any], dry_run: bool) -> Lis
         settings["env"] = env
     else:
         settings.pop("env", None)
+
+
+def disconnect_claude(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    before = state.pop("claude", None)
+    if not agent.config.exists():
+        return []
+    settings = read_json(agent.config)
+    unhooked = drop_hooks(settings, agent.config.parent.parent, state, dry_run)
+    if before is None and not unhooked:
+        return []
+    if before is not None:
+        restore_env(settings, before)
     write_text(agent.config, json.dumps(settings, indent=2) + "\n", dry_run)
     return [f"restored {agent.config}"]
+
+
+def hook_script(home: Path) -> Path:
+    return home / ".claude" / "hooks" / HOOK_SCRIPT
+
+
+def is_ours(group: Any) -> bool:
+    return isinstance(group, dict) and any(isinstance(h, dict) and HOOK_SCRIPT in str(h.get("command") or "") for h in group.get("hooks") or [])
+
+
+def drop_hooks(settings: Dict[str, Any], home: Path, state: Dict[str, Any], dry_run: bool) -> bool:
+    """Takes out the hooks this command added, and the files they use. Whatever else is in `hooks` stays."""
+    hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
+    kept = {event: [g for g in groups if not is_ours(g)] if isinstance(groups, list) else groups for event, groups in hooks.items()}
+    kept = {event: groups for event, groups in kept.items() if groups != []}
+    found = state.pop("claude_hooks", None) is not None or kept != hooks
+    if not found:
+        return False
+    if kept:
+        settings["hooks"] = kept
+    else:
+        settings.pop("hooks", None)
+    if not dry_run:
+        for path in (hook_script(home), hook_config_path(home), outbox_path(home)):
+            with contextlib.suppress(OSError):
+                path.unlink()
+        shutil.rmtree(hook_dir(home) / "hook-state", ignore_errors=True)
+    return True
+
+
+def connect_claude_hooks(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    """Leaves Claude Code talking to Anthropic directly and has its hooks report each session instead."""
+    home = agent.config.parent.parent
+    settings = claude_settings(agent)
+    notes: List[str] = []
+    if "claude" in state:
+        # An earlier run pointed it at the router; that is undone first.
+        restore_env(settings, state.pop("claude"))
+        notes.append("Claude Code no longer goes through the router")
+    env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
+    if env.get("ANTHROPIC_BASE_URL"):
+        raise Skip(f"ANTHROPIC_BASE_URL is set in {agent.config}, so its sessions do not reach Anthropic directly and Remote Control refuses them. Remove it and run this again")
+
+    before = json.dumps(settings.get("hooks"), sort_keys=True)
+    drop_hooks(settings, home, {}, True)
+    hooks = settings.setdefault("hooks", {})
+    command = f'python3 "{hook_script(home)}" hook'
+    for event, matcher, background in CLAUDE_HOOKS:
+        entry: Dict[str, Any] = {"type": "command", "command": command, "timeout": 10}
+        if background:
+            entry["async"] = True
+        hooks.setdefault(event, []).append({**({"matcher": matcher} if matcher else {}), "hooks": [entry]})
+    script = hook_script(home)
+    current = script.exists() and script.read_bytes() == Path(__file__).read_bytes()
+    state["claude_hooks"] = True
+    if not notes and current and json.dumps(hooks, sort_keys=True) == before:
+        return ["already connected through hooks"]
+    if not dry_run:
+        script.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__), script)
+        script.chmod(0o755)
+    write_text(agent.config, json.dumps(settings, indent=2) + "\n", dry_run)
+    verb = "would write" if dry_run else "wrote"
+    return notes + [f"{verb} {agent.config} and {script}", "it talks to Anthropic directly, so Remote Control works, and its hooks report each session"]
 
 
 def strip_managed(text: str) -> str:
@@ -242,8 +461,103 @@ def disconnect_codex(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List
     return [f"restored {agent.config}"]
 
 
+def version_tuple(version: str) -> tuple:
+    return tuple(int(part) for part in version.split(".") if part.isdigit())
+
+
+def opencode_version_note(version: str) -> str:
+    """What to say about the OpenCode release found, if anything."""
+    if not version or version in OPENCODE_VERIFIED:
+        return ""
+    if version_tuple(version) < min(version_tuple(v) for v in OPENCODE_VERIFIED):
+        return f"OpenCode {version} is older than any release Ambient Work was checked against ({', '.join(OPENCODE_VERIFIED)}); update it with `opencode upgrade`"
+    return f"OpenCode {version} is newer than any release Ambient Work was checked against ({', '.join(OPENCODE_VERIFIED)}); tell your admin if its work looks wrong on the board"
+
+
+def check_router_key(router: str, key: str) -> None:
+    """Asks the router whether it takes the key, so a mistyped or revoked one is caught now."""
+    request = urllib.request.Request(f"{router}/v1/models", headers={"authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=10):
+            return
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403):
+            raise Skip("the router refused the key. Make a new one on the Setup page") from None
+        raise Skip(f"the router could not check the key (HTTP {err.code})") from None
+    except (urllib.error.URLError, OSError) as err:
+        raise Skip(f"the router could not check the key: {getattr(err, 'reason', err)}") from None
+
+
+def plugin_path(agent: Agent) -> Path:
+    return agent.config.parent / "plugins" / "ambient-work.js"
+
+
+def connect_opencode(agent: Agent, router: str, key: str, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    if not key:
+        raise Skip("it runs on the org's provider keys, so it needs a router key of your own. Make one on the Setup page and run this again with --key")
+    if agent.config.with_suffix(".jsonc").exists():
+        raise Skip(f"{agent.config.with_suffix('.jsonc')} is JSON with comments, which this command does not edit. Point its anthropic and openai providers at {router}/v1 by hand")
+    settings = read_json(agent.config) if agent.config.exists() else {}
+    if agent.config.exists() and not settings and agent.config.read_text(encoding="utf-8").strip() not in ("", "{}"):
+        raise Skip(f"{agent.config} is not valid JSON; fix it and run this again")
+    check_router_key(router, key)
+
+    notes: List[str] = []
+    providers = settings.get("provider") if isinstance(settings.get("provider"), dict) else {}
+    # What was there before, kept once, so that disconnect puts it back.
+    kept = state.setdefault("opencode", {"providers": {name: providers.get(name) for name, _ in OPENCODE_PROVIDERS}})
+    for name, _ in OPENCODE_PROVIDERS:
+        entry = dict(providers.get(name) or {})
+        entry["options"] = {**(entry.get("options") if isinstance(entry.get("options"), dict) else {}), "baseURL": f"{router}/v1", "apiKey": key}
+        providers[name] = entry
+    for name, entry in providers.items():
+        options = entry.get("options") if isinstance(entry, dict) and isinstance(entry.get("options"), dict) else {}
+        if str(options.get("baseURL") or "").startswith(router) and entry.get("npm") == "@ai-sdk/openai-compatible":
+            notes.append(f"provider {name} reaches the router over Chat Completions, where the same work costs several times more; use @ai-sdk/openai or @ai-sdk/anthropic")
+    settings["provider"] = providers
+    plugin = opencode_plugin(router)
+    current = plugin_path(agent).exists() and plugin_path(agent).read_text(encoding="utf-8") == plugin
+    text = json.dumps(settings, indent=2) + "\n"
+    unchanged = current and agent.config.exists() and agent.config.read_text(encoding="utf-8") == text
+    kept["plugin"] = True
+    note = opencode_version_note(opencode_version())
+    if unchanged:
+        return ["already connected"] + notes + ([note] if note else [])
+    write_text(agent.config, text, dry_run)
+    if not dry_run:
+        plugin_path(agent).parent.mkdir(parents=True, exist_ok=True)
+        plugin_path(agent).write_text(plugin, encoding="utf-8")
+    verb = "would write" if dry_run else "wrote"
+    formats = " and ".join(f"{name} over {wire}" for name, wire in OPENCODE_PROVIDERS)
+    return [f"{verb} {agent.config} and its plugin", f"{formats}, through the router with your key"] + notes + ([note] if note else [])
+
+
+def disconnect_opencode(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    before = state.pop("opencode", None)
+    done: List[str] = []
+    if plugin_path(agent).exists():
+        if not dry_run:
+            plugin_path(agent).unlink()
+        done.append(f"removed {plugin_path(agent)}")
+    if before is None or not agent.config.exists():
+        return done
+    settings = read_json(agent.config)
+    providers = dict(settings.get("provider") or {})
+    for name, entry in (before.get("providers") or {}).items():
+        if entry is None:
+            providers.pop(name, None)
+        else:
+            providers[name] = entry
+    if providers:
+        settings["provider"] = providers
+    else:
+        settings.pop("provider", None)
+    write_text(agent.config, json.dumps(settings, indent=2) + "\n", dry_run)
+    return done + [f"restored {agent.config}"]
+
+
 CONNECT = {"claude": connect_claude, "codex": connect_codex}
-DISCONNECT = {"claude": disconnect_claude, "codex": disconnect_codex}
+DISCONNECT = {"claude": disconnect_claude, "codex": disconnect_codex, "opencode": disconnect_opencode}
 
 
 # -- talking to the dashboard --------------------------------------------------------------------
@@ -286,6 +600,331 @@ def status_of(dashboard: str, token: str, login: Login) -> Dict[str, Any]:
     return call("GET", f"{dashboard}/api/v1/enroll?{query}", token)
 
 
+# -- the hook forwarder ---------------------------------------------------------------------------
+#
+# What Claude Code runs on each hook event once connected with --hooks-only (`connect.py hook`). It
+# must never fail, print anything (Claude Code reads a hook's output) or keep the agent waiting, so
+# it swallows every error and notes it in ~/.ambient-work/hook.log. Events wait in an outbox on disk
+# until the dashboard has them.
+
+
+def hook_dir(home: Path) -> Path:
+    return home / ".ambient-work"
+
+
+def hook_config_path(home: Path) -> Path:
+    return hook_dir(home) / "hooks.json"
+
+
+def outbox_path(home: Path) -> Path:
+    return hook_dir(home) / "outbox.jsonl"
+
+
+def write_hook_config(home: Path, dashboard: str, token: str) -> None:
+    """Where to send events and the token to send them with, readable by this user only."""
+    path = hook_config_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"dashboard": dashboard, "token": token}, f)
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, wait: bool = True) -> Iterator[bool]:
+    """An exclusive lock among the forwarders running at once. Yields False if `wait` is off and it is taken."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        try:
+            import fcntl
+        except ImportError:  # Windows has no flock; there the forwarders take their chances.
+            yield True
+            return
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except OSError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def now_iso() -> str:
+    now = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now * 1000) % 1000:03d}Z"
+
+
+def routed() -> bool:
+    """Whether this session goes through the router or another gateway, which then sees it itself."""
+    base = os.environ.get("ANTHROPIC_BASE_URL", "")
+    return bool(base) and (urllib.parse.urlsplit(base).hostname or "") != "api.anthropic.com"
+
+
+def git(cwd: str, *args: str) -> str:
+    try:
+        done = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def repo_name(remote: str) -> str:
+    """`acme/payments-api` from any form of a remote URL. A user name or token in the URL is never kept."""
+    if "://" in remote:
+        url = urllib.parse.urlsplit(remote)
+        # A remote on this machine (file://, or a plain path) names no hosted repository.
+        if not url.hostname:
+            return ""
+        path = url.path
+    elif ":" in remote and not remote.startswith(("/", ".")):
+        path = remote.split(":", 1)[1]
+    else:
+        return ""
+    parts = [p for p in path.strip("/").split("/") if p]
+    if len(parts) < 2:
+        return ""
+    name = parts[-1][:-4] if parts[-1].endswith(".git") else parts[-1]
+    return f"{parts[-2]}/{name}"
+
+
+def place(cwd: str) -> Dict[str, str]:
+    """Where the session works: its directory, branch and repository, as git names them."""
+    if not cwd:
+        return {}
+    out = {"cwd": cwd}
+    branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch and branch != "HEAD":
+        out["branch"] = branch
+    repo = repo_name(git(cwd, "config", "--get", "remote.origin.url"))
+    if repo:
+        out["repo"] = repo
+    return out
+
+
+def clip(text: str, limit: int = OUTPUT_LIMIT) -> str:
+    """Long output keeps its start and its end, where commit lines and test totals are."""
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n…\n{text[-half:]}"
+
+
+def tool_data(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """What a tool did, for the status rules: a command and its output, or which file was edited. Never a file's contents."""
+    tool = str(p.get("tool_name") or "")
+    given = p.get("tool_input") if isinstance(p.get("tool_input"), dict) else {}
+    failed = p.get("hook_event_name") == "PostToolUseFailure"
+    if tool in SHELL_TOOLS:
+        response = p.get("tool_response")
+        if failed:
+            output = str(p.get("error") or "")
+            exited = re.match(r"Exit code (\d+)", output)
+            code: Optional[int] = int(exited.group(1)) if exited else None
+        elif isinstance(response, dict):
+            output = "\n".join(str(response.get(k)) for k in ("stdout", "stderr") if response.get(k))
+            code = None if response.get("interrupted") else 0
+        else:
+            output, code = str(response or ""), None
+        data: Dict[str, Any] = {"input": {"command": clip(str(given.get("command") or ""), 4000)}, "output": clip(output), "exitCode": code}
+    elif tool in EDIT_TOOLS:
+        data = {"input": {"file_path": str(given.get("file_path") or given.get("notebook_path") or "")}, "output": "", "exitCode": None}
+    else:
+        return None
+    data.update({"toolUseId": p.get("tool_use_id"), "tool": tool, "ok": not failed, "promptId": p.get("prompt_id")})
+    if p.get("agent_id"):
+        data["agentId"] = p["agent_id"]
+    return data
+
+
+def hook_events(p: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The event Claude Code reported, as the dashboard takes it."""
+    name = p.get("hook_event_name")
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(p.get("cwd") or "")
+    if name == "SessionStart":
+        kind, data = "session_start", {**place(cwd), "source": p.get("source")}
+    elif name == "UserPromptSubmit":
+        kind, data = "prompt", {**place(cwd), "promptId": p.get("prompt_id"), "prompt": str(p.get("prompt") or "")[:TEXT_LIMIT]}
+    elif name in ("PostToolUse", "PostToolUseFailure"):
+        kind, found = "tool", tool_data(p)
+        if found is None:
+            return []
+        data = found
+    elif name == "Stop":
+        kind, data = "stop", {"promptId": p.get("prompt_id"), "lastMessage": str(p.get("last_assistant_message") or "")[:TEXT_LIMIT]}
+    elif name == "SessionEnd":
+        kind, data = "session_end", {"reason": p.get("reason")}
+    else:
+        return []
+    return [{"id": uuid.uuid4().hex, "kind": kind, "harness": "claude_code", "sessionId": p["session_id"], "at": now_iso(), "data": data}]
+
+
+def usage_events(home: Path, p: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The model requests written to the session's transcript since the last look: model and tokens only.
+
+    Claude Code records each request's usage there, once for every block of its reply, and each
+    subagent's in a file of its own. A subagent's file is written while the reply streams, so only a
+    line that carries the reply's stop reason holds the final count (2.1.292). Each request is tagged
+    with the prompt it answers, from the `promptId` on the user lines before it, so the dashboard need
+    not go by the clock. Only whole lines are read; where reading stopped is kept per file.
+    """
+    transcript = str(p.get("transcript_path") or "")
+    if not transcript.endswith(".jsonl") or not os.path.isfile(transcript):
+        return []
+    session = str(p["session_id"])
+    state_file = hook_dir(home) / "hook-state" / (re.sub(r"[^A-Za-z0-9_.-]", "_", session) + ".json")
+    offsets = read_json(state_file)
+    files = [Path(transcript)] + sorted((Path(transcript[: -len(".jsonl")]) / "subagents").glob("agent-*.jsonl"))
+    events: List[Dict[str, Any]] = []
+    seen = set()
+    for path in files:
+        start = int(offsets.get(str(path)) or 0)
+        prompt = offsets.get(f"prompt:{path}")
+        with open(path, "rb") as f:
+            f.seek(start)
+            chunk = f.read()
+        whole = chunk.rfind(b"\n") + 1
+        for line in chunk[:whole].splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("type") == "user" and entry.get("promptId"):
+                prompt = str(entry["promptId"])
+            message = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "assistant" else None
+            usage = message.get("usage") if isinstance(message, dict) else None
+            request = entry.get("requestId") if isinstance(entry, dict) else None
+            model = str(message.get("model") or "") if isinstance(message, dict) else ""
+            # Claude Code writes its own error notices as replies from "<synthetic>"; they cost nothing.
+            if not isinstance(usage, dict) or not request or request in seen or model.startswith("<") or not message.get("stop_reason"):
+                continue
+            seen.add(request)
+            written = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+            data = {
+                "requestId": request, "model": model,
+                "input": usage.get("input_tokens") or 0, "output": usage.get("output_tokens") or 0,
+                "cacheRead": usage.get("cache_read_input_tokens") or 0, "cacheWrite": usage.get("cache_creation_input_tokens") or 0,
+                "cacheWrite1h": written.get("ephemeral_1h_input_tokens") or 0,
+            }
+            if prompt:
+                data["promptId"] = prompt
+            if entry.get("version"):
+                data["version"] = str(entry["version"])[:40]
+            if path.stem.startswith("agent-"):
+                data["agentId"] = path.stem[len("agent-"):]
+            events.append({"id": f"usage:{request}", "kind": "usage", "harness": "claude_code", "sessionId": session, "at": entry.get("timestamp") or now_iso(), "data": data})
+        offsets[str(path)] = start + whole
+        offsets[f"prompt:{path}"] = prompt
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps(offsets), encoding="utf-8")
+    return events
+
+
+def append_outbox(home: Path, events: List[Dict[str, Any]]) -> None:
+    path = outbox_path(home)
+    # A dashboard unreachable for this long gets the newest events only.
+    if path.exists() and path.stat().st_size > OUTBOX_LIMIT:
+        path.write_text("", encoding="utf-8")
+    with open(path, "a", encoding="utf-8") as f:
+        for event in events:
+            f.write(json.dumps(event) + "\n")
+
+
+def post_events(config: Dict[str, Any], events: List[Dict[str, Any]]) -> int:
+    """The dashboard's HTTP status for the batch, or 0 when it cannot be reached."""
+    request = urllib.request.Request(
+        f"{config['dashboard']}/api/v1/hooks",
+        data=json.dumps({"events": events}).encode("utf-8"),
+        method="POST",
+        headers={"content-type": "application/json", "authorization": f"Bearer {config['token']}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as err:
+        return err.code
+    except (urllib.error.URLError, OSError):
+        return 0
+
+
+def flush(home: Path, config: Dict[str, Any], wait: bool = False) -> None:
+    """Sends what is waiting, oldest first. One sender at a time: a hook leaves it to the one sending,
+    while the detached sender a session's last hook starts (`wait`) queues up behind it, so the
+    session's last events never wait for the next session."""
+    outbox, lock = outbox_path(home), hook_dir(home) / "outbox.lock"
+    with file_lock(hook_dir(home) / "send.lock", wait=wait) as mine:
+        if not mine:
+            return
+        while True:
+            with file_lock(lock):
+                lines = outbox.read_text(encoding="utf-8").splitlines()[:200] if outbox.exists() else []
+            if not lines:
+                return
+            status = post_events(config, [json.loads(line) for line in lines])
+            # Unreachable or failing: the events wait for the next hook.
+            if status == 0 or status >= 500:
+                return
+            with file_lock(lock):
+                rest = outbox.read_text(encoding="utf-8").splitlines(keepends=True)[len(lines):]
+                outbox.write_text("" if status == 401 else "".join(rest), encoding="utf-8")
+            if status == 401:
+                raise RuntimeError("the dashboard refused the hook token; it was revoked, or the person disabled. Run the install command again")
+            if status != 200:
+                note(home, RuntimeError(f"the dashboard refused a batch of {len(lines)} events (HTTP {status}); they were dropped"))
+
+
+def spawn_flusher(home: Path) -> None:
+    """Sends in a process of its own, so the hook that asked returns at once."""
+    subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "hook", "--flush", "--home", str(home)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
+    )
+
+
+def note(home: Path, err: BaseException) -> None:
+    """Keeps the last hundred problems where `connect.py status` can show them."""
+    with contextlib.suppress(OSError):
+        path = hook_dir(home) / "hook.log"
+        lines = path.read_text(encoding="utf-8").splitlines()[-99:] if path.exists() else []
+        path.write_text("\n".join(lines + [f"{now_iso()} {type(err).__name__}: {err}"]) + "\n", encoding="utf-8")
+
+
+def hook_home(args: argparse.Namespace) -> Path:
+    """The home directory this copy was installed into: it lives in <home>/.claude/hooks/."""
+    script = Path(__file__).resolve()
+    if script.parent.name == "hooks" and script.parent.parent.name == ".claude":
+        return script.parent.parent.parent
+    return Path(args.home)
+
+
+def cmd_hook(args: argparse.Namespace) -> int:
+    home = hook_home(args)
+    try:
+        config = read_json(hook_config_path(home))
+        if not config.get("dashboard") or not config.get("token"):
+            return 0
+        if args.flush:
+            flush(home, config, wait=True)
+            return 0
+        payload = json.loads(sys.stdin.read() or "{}")
+        # A routed session is the router's to capture.
+        if not isinstance(payload, dict) or not payload.get("session_id") or routed():
+            return 0
+        events = hook_events(payload)
+        with file_lock(hook_dir(home) / "outbox.lock"):
+            events += usage_events(home, payload)
+            if events:
+                append_outbox(home, events)
+        background = next((bg for event, _, bg in CLAUDE_HOOKS if event == payload.get("hook_event_name")), True)
+        if background:
+            flush(home, config)
+        else:
+            spawn_flusher(home)
+    except Exception as err:  # noqa: BLE001 - a hook must never fail the agent
+        note(home, err)
+    return 0
+
+
 # -- the commands --------------------------------------------------------------------------------
 
 
@@ -311,24 +950,37 @@ def say(text: str = "") -> None:
 def cmd_connect(args: argparse.Namespace) -> int:
     home = Path(args.home)
     state = read_json(state_path(home))
-    try:
-        call("GET", f"{args.router}/health/liveliness", timeout=8)
-    except RuntimeError as err:
-        say(f"The router does not answer ({err}). Nothing was changed.")
-        return 1
+    if not args.hooks_only:
+        try:
+            call("GET", f"{args.router}/health/liveliness", timeout=8)
+        except RuntimeError as err:
+            say(f"The router does not answer ({err}). Nothing was changed.")
+            return 1
 
     agents = [a for a in detect(home) if a.installed]
     if not agents:
-        say("Neither Claude Code nor Codex is installed on this machine. Nothing was changed.")
+        say("None of Claude Code, Codex and OpenCode is installed on this machine. Nothing was changed.")
         return 1
     connected: List[Agent] = []
     for agent in agents:
         try:
+            if agent.key == "opencode":
+                if not args.router:
+                    raise Skip("it goes through the router, so this needs --router")
+                notes = connect_opencode(agent, args.router, args.key, state, args.dry_run)
+                connected.append(agent)
+                say(f"{agent.label}: {'; '.join(notes)}")
+                continue
             if agent.login.kind == "none":
                 raise Skip(f"not signed in. Sign in to {agent.label} and run this again")
             if agent.login.kind == "api-key":
                 raise Skip("signed in with an API key. Those need a personal router key from an admin; this command sets up plan sign-ins only for now")
-            notes = CONNECT[agent.key](agent, args.router, args.token, state, args.dry_run)
+            if args.hooks_only and agent.key == "codex":
+                raise Skip("capturing Codex through its hooks is not built yet. Run this without --hooks-only to send it through the router")
+            if args.hooks_only:
+                notes = connect_claude_hooks(agent, state, args.dry_run)
+            else:
+                notes = CONNECT[agent.key](agent, args.router, args.token, state, args.dry_run)
             connected.append(agent)
             say(f"{agent.label}: {'; '.join(notes)}")
         except Skip as why:
@@ -340,10 +992,17 @@ def cmd_connect(args: argparse.Namespace) -> int:
         say("Dry run: nothing was written and the dashboard was not told.")
         return 0
 
+    if not any(a.login.kind == "plan" for a in connected):
+        # Only OpenCode: its key already says whose its work is.
+        say("Restart any open OpenCode sessions so they pick up the change.")
+        return 0
     payload = enrollment(connected, args.email)
     if not payload:
         say("Connected, but no email was found on the sign-in. Run again with --email you@example.com so your work shows under your name.")
         return 1
+    if args.hooks_only:
+        # The dashboard issues this machine a hook token of its own, named after it.
+        payload["hooks"] = {"machine": socket.gethostname()[:100] or "this machine"}
     try:
         who = call("POST", f"{args.dashboard}/api/v1/enroll", args.token, payload)
     except RuntimeError as err:
@@ -352,14 +1011,21 @@ def cmd_connect(args: argparse.Namespace) -> int:
     earlier = f" {who['calls']} earlier calls are now yours." if who.get("calls") else ""
     say(f"Registered as {who.get('email')}{' (new to the org)' if who.get('created') else ''}.{earlier}")
 
-    if args.wait:
+    if args.hooks_only:
+        if not who.get("hookToken"):
+            say("The dashboard issued no hook token, so the hooks have nothing to send with. It may be older than this command.")
+            return 1
+        write_hook_config(home, args.dashboard, str(who["hookToken"]))
+        say("Start a Claude Code session, or restart an open one: it shows up on your board a few seconds after your first prompt.")
+    elif args.wait:
         say(f"Waiting up to {args.wait}s for your first request. Start a session in {connected[0].label} now.")
-        before = {a.key: status_of(args.dashboard, args.token, a.login).get("calls", 0) for a in connected}
+        plans = [a for a in connected if a.login.kind == "plan"]
+        before = {a.key: status_of(args.dashboard, args.token, a.login).get("calls", 0) for a in plans}
         deadline = time.time() + args.wait
         seen = None
         while time.time() < deadline and not seen:
             time.sleep(3)
-            seen = next((a for a in connected if status_of(args.dashboard, args.token, a.login).get("calls", 0) > before[a.key]), None)
+            seen = next((a for a in plans if status_of(args.dashboard, args.token, a.login).get("calls", 0) > before[a.key]), None)
         say(f"{seen.label} is connected: the router has your request." if seen else "Nothing arrived yet. Your sessions will show up once you start one; restart any that were already open.")
     else:
         say("Restart any open sessions so they pick up the change.")
@@ -375,9 +1041,13 @@ def cmd_status(args: argparse.Namespace) -> int:
             say(f"{agent.label}: not installed")
             continue
         text = agent.config.read_text(encoding="utf-8") if agent.config.exists() else ""
-        pointed = args.router in text if args.router else (BEGIN in text or "ANTHROPIC_BASE_URL" in text)
-        signed = {"plan": "signed in with a plan", "api-key": "signed in with an API key", "none": "not signed in"}[agent.login.kind]
-        line = f"{agent.label}: {'points at the router' if pointed else 'not connected'}; {signed}"
+        pointed = args.router in text if args.router else (BEGIN in text or "ANTHROPIC_BASE_URL" in text or (agent.key == "opencode" and plugin_path(agent).exists()))
+        hooked = agent.key == "claude" and HOOK_SCRIPT in text
+        signed = {"plan": "signed in with a plan", "api-key": "signed in with an API key", "router-key": "runs on a personal router key", "none": "not signed in"}[agent.login.kind]
+        line = f"{agent.label}: {'captured through its hooks' if hooked else 'points at the router' if pointed else 'not connected'}; {signed}"
+        problems = hook_dir(home) / "hook.log"
+        if hooked and problems.exists():
+            line += f"; last hook problem: {problems.read_text(encoding='utf-8').splitlines()[-1]}"
         if agent.login.kind == "plan" and args.dashboard and args.token:
             try:
                 seen = status_of(args.dashboard, args.token, agent.login)
@@ -401,20 +1071,23 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="connect.py", description="Connects the coding agents on this machine to Ambient Work.")
-    parser.add_argument("command", nargs="?", default="connect", choices=["connect", "status", "disconnect"])
+    parser.add_argument("command", nargs="?", default="connect", choices=["connect", "status", "disconnect", "hook"])
     parser.add_argument("--router", default=os.environ.get("AMBIENT_ROUTER_URL", ""), help="where the agents send their requests")
     parser.add_argument("--dashboard", default=os.environ.get("AMBIENT_DASHBOARD_URL", ""), help="where your board is")
     parser.add_argument("--token", default=os.environ.get("AMBIENT_ENROLLMENT_TOKEN", ""), help="your org's enrollment token")
     parser.add_argument("--email", default="", help="your work email, if it differs from the one you sign in to the agent with")
     parser.add_argument("--wait", type=int, default=0, metavar="SECONDS", help="wait this long for a first request, to confirm it works")
     parser.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
+    parser.add_argument("--key", default=os.environ.get("AMBIENT_ROUTER_KEY", ""), help="your personal router key (awk_...), for OpenCode; make one on the Setup page")
+    parser.add_argument("--hooks-only", action="store_true", help="leave Claude Code talking to Anthropic directly, so Remote Control works, and capture it through its hooks")
+    parser.add_argument("--flush", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.router = args.router.rstrip("/")
     args.dashboard = args.dashboard.rstrip("/")
-    if args.command == "connect" and not (args.router and args.dashboard and args.token):
-        parser.error("connect needs --router, --dashboard and --token")
-    return {"connect": cmd_connect, "status": cmd_status, "disconnect": cmd_disconnect}[args.command](args)
+    if args.command == "connect" and not (args.dashboard and args.token and (args.router or args.hooks_only)):
+        parser.error("connect needs --router, --dashboard and --token (--router may be left out with --hooks-only)")
+    return {"connect": cmd_connect, "status": cmd_status, "disconnect": cmd_disconnect, "hook": cmd_hook}[args.command](args)
 
 
 if __name__ == "__main__":

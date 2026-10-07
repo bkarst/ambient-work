@@ -52,7 +52,7 @@ def claude_code_kwargs(call_id="call-1", body_chars=200):
             "startTime": 1790000000.0,
             "endTime": 1790000004.5,
             "metadata": {
-                "user_api_key_hash": "hash-abc",
+                "user_api_key_hash": "ab" * 32,
                 "user_api_key_team_id": "team-payments",
                 "usage_object": {
                     "prompt_tokens": 1200,

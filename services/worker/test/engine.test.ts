@@ -1,10 +1,10 @@
 // Replay layer (spec § Testing strategy): scripted Claude Code, Codex and OpenCode traffic must produce the
 // expected sessions, turns, signals and tasks end to end. Runs against a local Postgres database.
 import { call, session, signal, task, taskContributor, taskLink, team, teamRepo, turn, user } from "@ambient/db";
-import { asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processCall } from "../src/engine";
-import { flakyLoginDeploy, flakyLoginTest, orderHistory, plannedRateLimit, question, unattributed, webhookRetry } from "../src/replay/scenarios";
+import { averageFix, flakyLoginDeploy, flakyLoginTest, orderHistory, plannedRateLimit, question, unattributed, webhookRetry } from "../src/replay/scenarios";
 import { bash, ClaudeCodeSim, CodexSim, edit, patchThenRun, sh, shiftRecords, shResult } from "../src/replay/sim";
 import { replay, statusEvents, taskByKey, useDatabase } from "./db";
 
@@ -198,6 +198,51 @@ describe.each(["responses", "messages", "chat"] as const)("OpenCode session on t
   });
 });
 
+describe.each(["responses", "messages", "chat"] as const)("OpenCode 1.18.35 through Ambient Work's plugin, on the %s format", (wire) => {
+  it("takes the branch, the repository and each command's exit code from the plugin, and survives a compaction, an interrupt and a rejected request", async () => {
+    const records = averageFix({ wire });
+    await replay(db, records);
+    const [s] = await db.select().from(session).where(eq(session.harness, "opencode"));
+    // Nothing in the conversation names the repository; the plugin does, so it gets its own board.
+    expect(s).toMatchObject({ repo: "acme/oc-demo", branch: "fix-average", harnessVersion: "1.18.35", turnCount: 5 });
+    const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
+    const [board] = await db.select().from(team).where(eq(team.id, t.teamId));
+    expect(board.name).toBe("oc-demo");
+    // The full run after the last edit passed, by its exit code alone.
+    expect(t).toMatchObject({ status: "tested", repo: "acme/oc-demo", flags: {} });
+    const kinds = (await db.select().from(signal).where(eq(signal.taskId, t.id)).orderBy(asc(signal.seq))).map((x) => `${x.kind}:${x.outcome}`);
+    expect(kinds).toEqual([
+      "test_run:failure", "edit:success", "test_run:success",
+      "edit:success", "edit:success", "test_run:failure", "edit:success", "test_run:success", "commit:success",
+      "test_run:success",
+    ]);
+    // The prompt after the interrupt arrived beside the cut-off command's result, and still opened a turn.
+    const turns = await db.select().from(turn).where(eq(turn.sessionId, s.id)).orderBy(asc(turn.sequence));
+    expect(turns.map((x) => x.promptText?.slice(0, 20))).toEqual(["The test fails. Run ", "Now add a function m", "Run the tests once m", "Run this shell comma", "Say hello."]);
+    // The compaction counts as a call of its own, never a turn; the rejected request is a failed call.
+    const calls = await db.select().from(call).where(eq(call.sessionId, s.id));
+    expect(calls).toHaveLength(records.length);
+    expect(calls.filter((c) => c.auxiliary)).toHaveLength(1);
+    expect(calls.filter((c) => c.status === "failure")).toHaveLength(1);
+    expect(new Set(calls.map((c) => c.route))).toEqual(new Set([{ responses: "/v1/responses", messages: "/v1/messages", chat: "/v1/chat/completions" }[wire]]));
+  });
+
+  it("without the plugin, reads the same session from the conversation alone", async () => {
+    await replay(db, averageFix({ plugin: false, wire }));
+    const [s] = await db.select().from(session).where(eq(session.harness, "opencode"));
+    // No remote in any output: the directory's name stands in. The branch comes from git's own message.
+    expect(s).toMatchObject({ repo: "oc-demo", branch: "fix-average" });
+    const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
+    // The silent runs say nothing without their exit codes and leave no evidence. The card reaches
+    // Tested only when the agent happens to run the suite where its output shows, after the compaction.
+    const runs = await db.select({ outcome: signal.outcome, details: signal.details }).from(signal).where(and(eq(signal.taskId, t.id), eq(signal.kind, "test_run"))).orderBy(asc(signal.seq));
+    expect(runs.map((r) => `${r.outcome}:${r.details.command}`)).toEqual([
+      "failure:python3 -m unittest -q test_stats.py", "success:python3 -m unittest -q test_stats.py", "success:python3 -m unittest -q",
+    ]);
+    expect(t.status).toBe("tested");
+  });
+});
+
 describe("segmentation", () => {
   const sim = () => new ClaudeCodeSim({ sessionId: "bbbb0000-0000-4000-8000-000000000001", litellmUserId: "user-sam", litellmTeamId: "team-web", cwd: "/w/storefront" });
 
@@ -277,6 +322,17 @@ describe("project boards", () => {
     expect(tasks.map((t) => t.key).sort()).toEqual(["PT-1", "PT-2", "PT-3"]);
     expect(await db.select().from(teamRepo).where(eq(teamRepo.teamId, board.id))).toMatchObject([{ repo: "acme/pay-tools" }]);
     expect(await db.$count(team)).toBe(3);
+  });
+
+  it("counts each call under the board its work is on, not the team its key names", async () => {
+    const [web] = await db.select().from(team).where(eq(team.keyPrefix, "WEB"));
+    const s = new ClaudeCodeSim({ sessionId: "dddd0000-0000-4000-8000-000000000003", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/Users/dana/src/storefront" });
+    s.prompt("Fix the cart badge count.").agent("", [edit("src/CartBadge.tsx")]).agent("Fixed.");
+    await replay(db, s.records);
+    // Her key is on Payments, but the storefront is Web's.
+    const [t] = await db.select().from(task).where(eq(task.origin, "auto"));
+    expect(t.teamId).toBe(web.id);
+    expect(await db.select({ teamId: call.teamId }).from(call)).toEqual(s.records.map(() => ({ teamId: web.id })));
   });
 });
 

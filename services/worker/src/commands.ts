@@ -209,7 +209,8 @@ export function analyzeCommand(command: string, rules: CommandRules = { testComm
       continue;
     }
 
-    const git = /^git(?: -C \S+)? (\S+)(.*)$/.exec(text);
+    // Claude Code writes commit messages as `-m "$(cat <<'EOF' … EOF)"`, which leaves a newline in the line.
+    const git = /^git(?: -C \S+)? (\S+)([\s\S]*)$/.exec(text);
     if (git?.[1] === "commit") facts.commit = true;
     else if (git?.[1] === "push") facts.push = true;
     else if (git && (git[1] === "checkout" || git[1] === "switch")) {

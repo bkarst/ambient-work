@@ -1,19 +1,35 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { versionStatus } from "@ambient/db/constants";
+import { createRouterKeyAction, revokeHookTokenAction, revokeRouterKeyAction } from "@/app/settings-actions";
+import { HarnessBadge } from "@/components/bits";
 import { CopyButton } from "@/components/panel-controls";
+import { RowAction, SecretForm } from "@/components/settings-form";
 import { connections, installCommand } from "@/lib/enrollment";
 import { ago } from "@/lib/format";
+import { field, label } from "@/lib/form-styles";
+import { hookTokens } from "@/lib/hooks";
+import { myAgentHealth } from "@/lib/queries";
+import { routerKeys } from "@/lib/router-keys";
 import { getViewer } from "@/lib/viewer";
 
 export const metadata: Metadata = { title: "Setup" };
 
 const AGENT = { anthropic: "Claude Code", openai: "Codex" } as const;
+const VERSION_NOTE = {
+  verified: "checked against this release",
+  newer: "newer than any release checked; tell an admin if its work looks wrong",
+  older: "older than any release checked; update it",
+  between: "not a release that was checked",
+  unknown: "",
+} as const;
 
 export default async function SetupPage() {
   const viewer = await getViewer();
   const h = await headers();
   const origin = process.env.AMBIENT_DASHBOARD_URL || `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
-  const [mine, command] = [await connections(viewer.id), installCommand(origin)];
+  const [mine, machines, keys, health] = await Promise.all([connections(viewer.id), hookTokens(viewer.id), routerKeys(viewer.id), myAgentHealth(viewer)]);
+  const [command, hooksCommand] = [installCommand(origin), installCommand(origin, { hooksOnly: true })];
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 overflow-y-auto px-6 py-6">
       <section aria-label="Your agents">
@@ -36,6 +52,39 @@ export default async function SetupPage() {
             ))}
           </ul>
         )}
+        {health.versions.length > 0 && (
+          <>
+            <h2 className="mt-5 text-body font-semibold">Agent releases</h2>
+            <ul className="mt-2 rounded-xl border border-line bg-surface px-4 py-1">
+              {health.versions.map((x) => {
+                const status = versionStatus(x.harness, x.version);
+                return (
+                  <li key={`${x.harness}:${x.version}`} className="flex items-center gap-3 border-b border-line py-2 last:border-0">
+                    <HarnessBadge harness={x.harness} />
+                    <span className="font-mono text-meta text-ink">{x.version}</span>
+                    <span className={`min-w-0 flex-1 truncate text-meta ${status === "verified" ? "text-muted" : "text-attn"}`}>{VERSION_NOTE[status]}</span>
+                    <span className="num text-meta text-faint">last {ago(new Date(x.lastAt).toISOString())}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {machines.length > 0 && (
+          <>
+            <h2 className="mt-5 text-body font-semibold">Machines captured through hooks</h2>
+            <p className="mt-1 text-meta text-muted">Sessions on these machines skip the router, so Remote Control works; their hooks report the work instead.</p>
+            <ul className="mt-2 rounded-xl border border-line bg-surface px-4 py-1">
+              {machines.map((m) => (
+                <li key={m.id} className="flex items-center gap-3 border-b border-line py-2 last:border-0">
+                  <span className="min-w-0 flex-1 truncate text-ink">{m.label}</span>
+                  <span className="num text-meta text-muted">{m.lastUsedAt ? `last event ${ago(m.lastUsedAt.toISOString())}` : "nothing sent yet"}</span>
+                  <RowAction action={revokeHookTokenAction.bind(null, m.id)}>Revoke</RowAction>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </section>
 
       <section aria-label="Connect a machine" className="rounded-xl border border-line bg-surface p-4">
@@ -56,6 +105,54 @@ export default async function SetupPage() {
               <li>It changes two files, each backed up first, and <span className="font-mono">connect.py disconnect</span> undoes it.</li>
               <li>Add <span className="font-mono">--wait 120</span> to have it confirm that the router received your first request.</li>
             </ul>
+            {command && (
+              <div className="mt-4 border-t border-line pt-4">
+                <h3 className="text-body font-semibold">Using OpenCode?</h3>
+                <p className="mb-3 mt-1 text-muted">
+                  OpenCode runs on the org&apos;s provider keys, so it needs a router key of your own: one per machine, shown once. The install command
+                  points OpenCode at the router with it, over Responses and Messages only, and adds a small plugin that reports each command&apos;s exit
+                  code and the branch you are on.
+                </p>
+                {health.openCodeChatCalls > 0 && (
+                  <p className="mb-3 text-meta text-attn">
+                    {health.openCodeChatCalls} of your OpenCode requests this week went over Chat Completions, where OpenCode sends no cache hints and the
+                    same work costs several times more. Running the install command switches it to Responses and Messages.
+                  </p>
+                )}
+                {keys.length > 0 && (
+                  <ul className="mb-3 rounded-xl border border-line bg-surface px-4 py-1">
+                    {keys.map((k) => (
+                      <li key={k.id} className="flex items-center gap-3 border-b border-line py-2 last:border-0">
+                        <span className="min-w-0 flex-1 truncate text-ink">{k.label}</span>
+                        <span className="font-mono text-meta text-muted">{k.prefix}</span>
+                        <span className="num text-meta text-muted">{k.lastUsedAt ? `last used ${ago(k.lastUsedAt.toISOString())}` : "not used yet"}</span>
+                        <RowAction action={revokeRouterKeyAction.bind(null, k.id)}>Revoke</RowAction>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <SecretForm action={createRouterKeyAction.bind(null, command)} submit="Create a key">
+                  <label className={label}>
+                    Machine
+                    <input name="label" required maxLength={100} placeholder="work laptop" className={field} />
+                  </label>
+                </SecretForm>
+              </div>
+            )}
+            {hooksCommand && (
+              <div className="mt-4 border-t border-line pt-4">
+                <h3 className="text-body font-semibold">Using Remote Control?</h3>
+                <p className="mb-3 mt-1 text-muted">
+                  Claude Code&apos;s Remote Control does not work through the router. This variant leaves Claude Code talking to Anthropic directly and
+                  reports your sessions through its hooks instead: prompts, the tools it ran, and the tokens each request used, read from the
+                  session&apos;s own record on your machine.
+                </p>
+                <pre className="overflow-x-auto rounded-md border border-line bg-raised px-3 py-2 font-mono text-meta text-ink">{hooksCommand}</pre>
+                <div className="mt-3">
+                  <CopyButton label="Copy command" text={hooksCommand} />
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <p className="mt-1 text-muted">

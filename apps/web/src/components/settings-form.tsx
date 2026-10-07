@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 
 /** What a settings action reports back: shown beside the form it came from. */
 export interface FormState {
   ok: boolean;
   message: string;
+  /** Something to show once and never again, such as a new key. */
+  secret?: string;
 }
 
 const START: FormState = { ok: true, message: "" };
@@ -46,6 +48,37 @@ export function ActionForm({
           {state.message}
         </p>
       </div>
+    </form>
+  );
+}
+
+/** A form whose result is a secret shown once, with a button to copy it: a new router key and the line that installs it. */
+export function SecretForm({ action, children, submit }: { action: Action; children?: React.ReactNode; submit: string }) {
+  const [state, formAction, pending] = useActionState(action, START);
+  const [copied, setCopied] = useState(false);
+  return (
+    <form action={formAction} className="flex flex-col gap-3">
+      {children}
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={pending} className="h-8 rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-raised disabled:opacity-60">
+          {pending ? "Creating…" : submit}
+        </button>
+        <p aria-live="polite" className={`text-meta ${state.ok ? "text-muted" : "text-attn"}`}>
+          {state.message}
+        </p>
+      </div>
+      {state.secret && (
+        <div className="flex flex-col gap-2">
+          <pre className="overflow-x-auto rounded-md border border-line bg-raised px-3 py-2 font-mono text-meta text-ink">{state.secret}</pre>
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard.writeText(state.secret!).then(() => setCopied(true))}
+            className="h-8 w-fit rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-raised"
+          >
+            {copied ? "Copied" : "Copy command"}
+          </button>
+        </div>
+      )}
     </form>
   );
 }

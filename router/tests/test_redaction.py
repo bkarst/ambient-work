@@ -58,10 +58,15 @@ async def test_bodies_that_cannot_be_checked_are_withheld_and_the_call_still_cou
     monkeypatch.setattr(logger_module, "redact", broken)
     logger, redis = make_logger(tmp_path, stager=DirectoryStager(tmp_path / "payloads"))
     kwargs = claude_code_kwargs()
-    kwargs["litellm_params"]["proxy_server_request"]["body"]["messages"][0]["content"] = f"deploy with {PLANTED}"
+    body = kwargs["litellm_params"]["proxy_server_request"]["body"]
+    body["messages"][0]["content"] = f"deploy with {PLANTED}"
+    account = "4c1d2e3f-0a1b-4c2d-8e3f-5a6b7c8d9e0f"
+    body["metadata"] = {"user_id": json.dumps({"account_uuid": account})}
     await logger.async_log_success_event(kwargs, None, None, None)
     await logger.flush()
     [record] = redis.entries
     assert (record["call_id"], record["cost"], record["payload_ref"], record.get("payload")) == ("call-1", 0.0123, None, None)
+    # The plan account survives, so the call can still be tied to its person.
+    assert record["account_uuid"] == account
     assert not list(tmp_path.rglob("*.json.gz")) and PLANTED not in json.dumps(redis.entries)
     assert (logger.stats.withheld, logger.stats.errors) == (1, 0)

@@ -80,7 +80,12 @@ export async function listTasks(v: Viewer, f: TaskFilters = {}) {
   if (f.since) where.push(gte(task.lastActivityAt, f.since));
 
   const rows = await db
-    .select({ task, ownerName: user.name })
+    .select({
+      task,
+      ownerName: user.name,
+      // Work from a session the router never saw, captured through the harness's hooks (Remote Control).
+      viaHooks: sql<boolean>`exists (select 1 from ${taskLink} l join ${session} s on s.id = l.session_id where l.task_id = ${task.id} and l.unlinked_at is null and s.captured_by = 'hooks')`,
+    })
     .from(task)
     .leftJoin(user, eq(user.id, task.ownerId))
     .where(and(...where))
@@ -94,7 +99,7 @@ export async function listTasks(v: Viewer, f: TaskFilters = {}) {
     : [];
   const kindOf = new Map(kinds.map((k) => [k.id, k]));
 
-  return rows.map(({ task: t, ownerName }) => {
+  return rows.map(({ task: t, ownerName, viaHooks }) => {
     const last = t.evidence.map((id) => kindOf.get(id)).filter((k) => !!k).sort((a, b) => b.seq - a.seq)[0];
     return {
       id: t.id,
@@ -114,6 +119,7 @@ export async function listTasks(v: Viewer, f: TaskFilters = {}) {
       repo: t.repo,
       branch: t.branches.at(-1) ?? null,
       harnesses: t.harnesses,
+      viaHooks,
       flags: t.flags,
       chip: last ? (CHIP[last.kind] ?? null) : null,
       hasSuggestion: !!t.suggestion,
@@ -195,7 +201,7 @@ export async function getTaskDetail(v: Viewer, key: string) {
       .where(eq(taskContributor.taskId, t.id))
       .orderBy(desc(taskContributor.estimatedCost)),
     db
-      .select({ method: taskLink.method, harness: session.harness, sessionId: session.externalSessionId, firstCallAt: session.firstCallAt, lastCallAt: session.lastCallAt, userName: user.name })
+      .select({ method: taskLink.method, harness: session.harness, capturedBy: session.capturedBy, sessionId: session.externalSessionId, firstCallAt: session.firstCallAt, lastCallAt: session.lastCallAt, userName: user.name })
       .from(taskLink)
       .innerJoin(session, eq(session.id, taskLink.sessionId))
       .leftJoin(user, eq(user.id, session.userId))
@@ -284,4 +290,27 @@ export async function teamMembers(v: Viewer, teamId: string) {
     .from(user)
     .where(and(eq(user.orgId, v.orgId), isNull(user.disabledAt), sql`${user.id} in (select user_id from membership where team_id = ${teamId})`))
     .orderBy(asc(user.name));
+}
+
+/**
+ * What the viewer's own agents have been sending lately, for the Setup page: each harness release seen
+ * in the last 30 days, and how many OpenCode requests in the last 7 went over Chat Completions, where
+ * OpenCode sends no cache hints and the same work costs several times more (spec § Harness integrations).
+ */
+export async function myAgentHealth(v: Viewer) {
+  const since = (days: number) => new Date(Date.now() - days * 86_400_000);
+  const [versions, [chat]] = await Promise.all([
+    db
+      .select({ harness: session.harness, version: session.harnessVersion, lastAt: sql<string>`max(${session.lastCallAt})` })
+      .from(session)
+      .where(and(eq(session.userId, v.id), gte(session.lastCallAt, since(30)), sql`${session.harnessVersion} is not null`))
+      .groupBy(session.harness, session.harnessVersion)
+      .orderBy(desc(sql`max(${session.lastCallAt})`)),
+    db
+      .select({ calls: sql<number>`count(*)::int` })
+      .from(call)
+      .innerJoin(session, eq(session.id, call.sessionId))
+      .where(and(eq(call.userId, v.id), eq(session.harness, "opencode"), sql`${call.route} like '%/chat/completions'`, gte(call.startedAt, since(7)))),
+  ]);
+  return { versions: versions.map((x) => ({ ...x, version: x.version! })), openCodeChatCalls: chat?.calls ?? 0 };
 }

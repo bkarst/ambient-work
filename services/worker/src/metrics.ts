@@ -51,6 +51,7 @@ export const metrics = {
   segmentationSeconds: counter("ambient_segmenter_request_seconds_total", "Time spent waiting for the segmenter model."),
   summaryCost: counter("ambient_summarizer_cost_dollars_total", "What the summarizer cost, as the proxy priced it."),
   retention: counter("ambient_retention_removed_total", "What the retention sweep removed, by kind."),
+  hookEvents: counter("ambient_hook_events_total", "Hook events from sessions the router never sees, by what became of them."),
   streamLength: gauge("ambient_stream_length", "Call records on the stream, processed or not."),
   streamWaiting: gauge("ambient_stream_waiting", "Call records not yet processed: undelivered plus delivered and unacknowledged."),
   streamLag: gauge("ambient_stream_oldest_waiting_seconds", "Age of the oldest call record not yet processed."),

@@ -64,6 +64,12 @@ describe("analyzeCommand", () => {
     expect(analyzeCommand("git checkout main").branch).toBeNull();
   });
 
+  it("reads a commit or PR whose message comes from a heredoc, as Claude Code 2.1.292 writes them", () => {
+    expect(analyzeCommand(`git add calc.py && git commit -m "$(cat <<'EOF'\nFix add function to use addition instead of subtraction\nEOF\n)"`)).toMatchObject({ commit: true, readOnly: false });
+    expect(analyzeCommand(`git commit -m "$(cat <<'EOF'\nAdd subtract\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\n)" && git push -u origin fix-add`)).toMatchObject({ commit: true, push: true });
+    expect(analyzeCommand(`gh pr create --title "Fix add" --body "$(cat <<'EOF'\n## Summary\n- git push it\nEOF\n)"`)).toMatchObject({ prCreate: true, push: false });
+  });
+
   it("finds files written from the shell, ignoring heredoc bodies and scratch output", () => {
     const facts = analyzeCommand("cat > calc.py <<'EOF'\ndef add(a, b):\n    return a + b  # git commit; pytest\nEOF\npython3 -m unittest -q 2>&1 | tee /tmp/run.log");
     expect(facts).toMatchObject({ writes: ["calc.py"], commit: false, readOnly: false, test: { partial: false, runner: "unittest" } });

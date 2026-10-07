@@ -69,27 +69,24 @@ captured calls into tasks.
 
 ### OpenCode
 
-OpenCode connects through a provider entry in `opencode.json` (project root or `~/.config/opencode/`).
-The router recognizes it on any of the three wire formats; prefer a provider that speaks Responses or
-Messages, because OpenCode sends no cache hints on Chat Completions and the same work costs several
-times more there.
-
-```jsonc
-{
-  "provider": {
-    // A provider OpenCode already knows: override where it points. `meta` speaks /v1/responses.
-    "meta": { "options": { "baseURL": "http://localhost:4000/v1", "apiKey": "sk-dev-dana" } }
-    // Or name your own. "@ai-sdk/anthropic" speaks /v1/messages, "@ai-sdk/openai-compatible" chat completions.
-    // "router": { "npm": "@ai-sdk/anthropic", "options": { "baseURL": "http://localhost:4000/v1", "apiKey": "sk-dev-dana" },
-    //             "models": { "muse-spark-1.3-contributor": {} } }
-  }
-}
-```
+OpenCode runs on the org's provider keys, so it needs a router key of its own per person and
+machine. Create one on the Setup page (it is shown once, inside the install line), then run that
+line: it checks the key with the router, points OpenCode's `anthropic` (Messages) and `openai`
+(Responses) providers at the router with it, and writes Ambient Work's plugin to
+`~/.config/opencode/plugins/`. The plugin adds each shell command's exit code, the branch and the
+repository to every request OpenCode sends the router; OpenCode keeps all three from the model.
 
 ```sh
-MODE=api router/dev-proxy.sh         # needs MUSE_API_KEY in .env; routes muse-* to https://api.meta.ai/v1
-opencode run -m meta/muse-spark-1.3-contributor "Fix the failing test and commit"
+curl -fsSL http://localhost:4100/install | sh -s -- --token sk-dev-enroll --key awk_…
+MODE=api router/dev-proxy.sh         # real providers: claude-*, gpt-*, muse-* and openrouter/*
+opencode run -m openai/gpt-5.2 "Fix the failing test and commit"
 ```
+
+Models the router serves under other names go in the provider's `models` in `opencode.json`; the
+install command keeps them. Avoid providers that speak Chat Completions
+(`@ai-sdk/openai-compatible`): OpenCode sends no cache hints there, and the same work costs several
+times more. The Setup page says when that happens, and which OpenCode release each session ran.
+`deploy/compat-opencode.sh` checks the newest OpenCode release against the router every week.
 
 ## Run it as a service
 

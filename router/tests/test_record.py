@@ -1,7 +1,10 @@
 """The call record: what the callback takes from what LiteLLM hands it, and what it leaves behind."""
 
+import hashlib
 import json
 from datetime import datetime
+
+import pytest
 
 from ambient_work_callback import build_record
 from helpers import claude_code_kwargs
@@ -12,7 +15,7 @@ def test_build_record_maps_litellm_fields():
     assert record["route"] == "/v1/messages"
     assert record["model"] == "claude-sonnet-5-5"
     assert record["cost"] == 0.0123
-    assert record["key_hash"] == "hash-abc"
+    assert record["key_hash"] == "ab" * 32
     assert record["litellm_team_id"] == "team-payments"
     # Present only in the proxy metadata, not the standard logging object.
     assert record["litellm_user_id"] == "user-dana"
@@ -94,6 +97,40 @@ def test_what_litellm_adds_to_the_body_is_not_stored():
     assert "10.0.0.7" not in json.dumps(payload) and "dana@acme.test" not in json.dumps(payload)
     # The caller's own copy is untouched: the proxy still needs it.
     assert "litellm_metadata" in body
+
+
+ACCOUNT = "4c1d2e3f-0a1b-4c2d-8e3f-5a6b7c8d9e0f"
+
+
+def test_the_plan_account_is_lifted_out_of_the_body():
+    kwargs = claude_code_kwargs()
+    kwargs["litellm_params"]["proxy_server_request"]["body"]["metadata"] = {
+        "user_id": json.dumps({"device_id": "dev", "account_uuid": ACCOUNT, "session_id": "sess-1"})
+    }
+    assert build_record(kwargs, None, None, None, "success")[0]["account_uuid"] == ACCOUNT
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [None, {}, {"user_id": "user_abc_session_1"}, {"user_id": '{"account_uuid": "drop table"}'}, {"user_id": '["x"]'}, {"user_id": '{"account_uuid": 42}'}],
+)
+def test_only_a_uuid_is_taken_as_the_plan_account(metadata):
+    # The field is the caller's to fill, and the record is not redacted.
+    kwargs = claude_code_kwargs()
+    if metadata is not None:
+        kwargs["litellm_params"]["proxy_server_request"]["body"]["metadata"] = metadata
+    assert build_record(kwargs, None, None, None, "success")[0]["account_uuid"] is None
+
+
+def test_a_key_is_never_recorded_only_its_hash():
+    # LiteLLM hashes only keys that start with "sk-"; any other reaches the callback as it is.
+    kwargs = claude_code_kwargs()
+    kwargs["standard_logging_object"]["metadata"]["user_api_key_hash"] = "awk_personal-key"
+    record, _ = build_record(kwargs, None, None, None, "success")
+    assert record["key_hash"] == hashlib.sha256(b"awk_personal-key").hexdigest()
+    hashed = "a" * 64
+    kwargs["standard_logging_object"]["metadata"]["user_api_key_hash"] = hashed
+    assert build_record(kwargs, None, None, None, "success")[0]["key_hash"] == hashed
 
 
 def test_failure_record_carries_the_error_and_naive_datetimes():

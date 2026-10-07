@@ -1,7 +1,7 @@
 // Retention (spec § Privacy, security and retention). Raw payloads and the prompt text copied from
 // them go after the org's payload retention; call metadata goes after its metadata retention.
 // Titles, descriptions, signals and status history are derived data and stay with the task.
-import { call, org, signal, turn, type Db } from "@ambient/db";
+import { call, hookEvent, org, signal, turn, type Db } from "@ambient/db";
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { PayloadVault } from "./payload-vault";
 
@@ -19,12 +19,13 @@ export interface RetentionStats {
   stagedObjects: number;
   turnsCleared: number;
   callsDeleted: number;
+  hookEvents: number;
 }
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
 export async function sweepRetention(db: Db, vault: PayloadVault | null, now = new Date()): Promise<RetentionStats> {
-  const stats: RetentionStats = { payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0 };
+  const stats: RetentionStats = { payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0, hookEvents: 0 };
   const orgs = await db.select({ id: org.id, payloadDays: org.payloadRetentionDays, metadataDays: org.metadataRetentionDays }).from(org);
 
   for (const o of orgs) {
@@ -43,6 +44,9 @@ export async function sweepRetention(db: Db, vault: PayloadVault | null, now = n
       .where(and(eq(turn.orgId, o.id), lt(turn.startedAt, textCutoff), or(isNotNull(turn.promptText), isNotNull(turn.lastAssistantText), isNotNull(turn.promptPointer))))
       .returning({ id: turn.id });
     stats.turnsCleared += cleared.length;
+    // Hook events hold the same kind of text. The worker deletes each as it handles it; these were never handled.
+    const stale = await db.delete(hookEvent).where(and(eq(hookEvent.orgId, o.id), lt(hookEvent.receivedAt, textCutoff))).returning({ id: hookEvent.id });
+    stats.hookEvents += stale.length;
 
     // Call metadata. Task and contributor totals were rolled up when the calls arrived and are kept.
     const metadataCutoff = new Date(now.getTime() - o.metadataDays * DAY_MS);
