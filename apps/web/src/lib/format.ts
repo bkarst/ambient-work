@@ -12,6 +12,7 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   claude_code: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  cursor: "Cursor",
   other: "Other",
 };
 

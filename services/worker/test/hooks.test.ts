@@ -15,7 +15,7 @@ const db = useDatabase();
 interface FixtureEvent {
   id: string;
   kind: "session_start" | "prompt" | "tool" | "stop" | "session_end" | "usage";
-  harness: "claude_code";
+  harness: "claude_code" | "cursor";
   sessionId: string;
   at: string;
   data: Record<string, unknown>;
@@ -172,5 +172,72 @@ describe("a Claude Code session captured through its hooks", () => {
     await send(db, who, CAPTURE);
     expect(await processHookEvents(db, { prices, now: new Date(Date.now() - 60_000) })).toEqual({ sessions: 0, events: 0 });
     expect(await db.$count(hookEvent)).toBe(CAPTURE.length);
+  });
+});
+
+// A Cursor session as the forwarder sends it (installer/tests/test_connect.py builds the same events
+// from payloads shaped as Cursor's hooks reference documents them). No real Cursor session has been
+// captured yet, so this holds the pipeline to the documented shape, not to Cursor itself.
+describe("a Cursor session captured through its hooks", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 9, 7, 12, 0, s)).toISOString();
+  const ev = (n: number, kind: FixtureEvent["kind"], data: Record<string, unknown>, id = `cur-${n}`) => ({ id, kind, harness: "cursor", sessionId: "c-1", at: at(n), data }) satisfies FixtureEvent;
+  const place = { cwd: "/Users/dana/src/hook-demo", branch: "fix-add", repo: "acme/hook-demo" };
+  const shell = (n: number, command: string, output: string, exitCode: number | null, ok: boolean | null, promptId = "g-1") =>
+    ev(n, "tool", { input: { command }, output, exitCode, toolUseId: `t-${n}`, tool: "Shell", ok, promptId });
+  const usage = { requestId: "g-1", model: "claude-sonnet-4-6", input: 300, output: 300, cacheRead: 800, cacheWrite: 100, cacheWrite1h: 0, promptId: "g-1", version: "3.11.0" };
+  const SESSION = [
+    ev(0, "session_start", { ...place, source: "agent" }),
+    ev(1, "prompt", { ...place, promptId: "g-1", prompt: "The tests fail. Fix calc.py." }),
+    shell(2, "python3 -m unittest -q", "FAIL: test_add\n\nFAILED (failures=1)", 1, true),
+    ev(3, "tool", { input: { file_path: "/Users/dana/src/hook-demo/calc.py" }, output: "", exitCode: null, toolUseId: "t-3", tool: "Write", ok: true, promptId: "g-1" }),
+    shell(4, "python3 -m unittest -q", "Ran 1 test\n\nOK", 0, true),
+    ev(5, "stop", { promptId: "g-1", lastMessage: "Fixed: add now adds." }),
+    ev(5, "usage", usage, "usage:g-1"),
+    ev(6, "stop", { promptId: "g-1" }),
+    ev(7, "session_end", { reason: "completed" }),
+  ];
+  const sonnet = Prices.of({ "claude-sonnet-4-6": { input_cost_per_token: 3e-6, output_cost_per_token: 15e-6, cache_read_input_token_cost: 3e-7, cache_creation_input_token_cost: 3.75e-6 } });
+  const runCursor = () => processHookEvents(db, { prices: sonnet, now: new Date(Date.now() + 5000), settleMs: 0 });
+
+  it("becomes a session, its turn, its evidence and a Tested card, with the turn's tokens as one call", async () => {
+    const who = await dana();
+    await send(db, who, SESSION);
+    expect(await runCursor()).toEqual({ sessions: 1, events: SESSION.length });
+
+    const [s] = await db.select().from(session);
+    expect(s).toMatchObject({ capturedBy: "hooks", harness: "cursor", externalSessionId: "c-1", userId: who.id, repo: "acme/hook-demo", branch: "fix-add", turnCount: 1 });
+    const [t] = await db.select().from(turn);
+    expect(t).toMatchObject({ externalTurnId: "g-1", promptText: "The tests fail. Fix calc.py.", lastAssistantText: "Fixed: add now adds.", hasWork: true });
+    const [card] = await db.select().from(task).where(eq(task.origin, "auto"));
+    expect(card).toMatchObject({ status: "tested", ownerId: who.id, repo: "acme/hook-demo", harnesses: ["cursor"], prompts: 1 });
+    const signals = await db.select({ kind: signal.kind, outcome: signal.outcome }).from(signal).orderBy(asc(signal.seq));
+    expect(signals.map((x) => `${x.kind}:${x.outcome}`)).toEqual(["test_run:failure", "edit:success", "test_run:success"]);
+
+    const [c] = await db.select().from(call);
+    expect(c).toMatchObject({ litellmCallId: "cursor:g-1", turnId: t.id, taskId: card.id, model: "claude-sonnet-4-6", provider: null, inputTokens: 300, outputTokens: 300, cacheReadTokens: 800, cacheWriteTokens: 100 });
+    expect(c.estimatedCost).toBeCloseTo(300 * 3e-6 + 300 * 15e-6 + 800 * 3e-7 + 100 * 3.75e-6, 9);
+    expect((await db.select().from(session))[0].harnessVersion).toBe("3.11.0");
+  });
+
+  it("counts a run with no exit code only on what its output shows", async () => {
+    const who = await dana();
+    await send(db, who, [
+      ev(1, "prompt", { ...place, promptId: "g-1", prompt: "Run the tests" }),
+      // The output says nothing either way: no signal. Then it says the run passed.
+      shell(2, "pytest -q", "collected 3 items", null, null),
+      shell(3, "pytest -q", "3 passed in 0.02s", null, null),
+    ]);
+    await runCursor();
+    const signals = await db.select({ kind: signal.kind, outcome: signal.outcome }).from(signal).orderBy(asc(signal.seq));
+    expect(signals.map((x) => `${x.kind}:${x.outcome}`)).toEqual(["test_run:success"]);
+  });
+
+  it("changes nothing when the same events arrive again, as the turn's tokens do from two hooks", async () => {
+    const who = await dana();
+    await send(db, who, SESSION);
+    await runCursor();
+    await send(db, who, [...SESSION.map((e) => ({ ...e, id: `${e.id}-again` })), ev(6, "usage", usage, "usage:g-1-again")]);
+    await runCursor();
+    expect(await totals()).toMatchObject({ calls: 1, turns: 1, signals: 3, tasks: 1, input: 300, output: 300 });
   });
 });

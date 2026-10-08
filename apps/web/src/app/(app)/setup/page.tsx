@@ -73,7 +73,9 @@ export default async function SetupPage() {
         {machines.length > 0 && (
           <>
             <h2 className="mt-5 text-body font-semibold">Machines captured through hooks</h2>
-            <p className="mt-1 text-meta text-muted">Sessions on these machines skip the router, so Remote Control works; their hooks report the work instead.</p>
+            <p className="mt-1 text-meta text-muted">
+              Hooks on these machines report the sessions the router never sees: Claude Code left on Anthropic so Remote Control works, and Cursor.
+            </p>
             <ul className="mt-2 rounded-xl border border-line bg-surface px-4 py-1">
               {machines.map((m) => (
                 <li key={m.id} className="flex items-center gap-3 border-b border-line py-2 last:border-0">
@@ -93,7 +95,9 @@ export default async function SetupPage() {
           <>
             <p className="mb-3 mt-1 text-muted">
               One command, on each machine you work from. It finds Claude Code and Codex, points them at the router, and registers the account each is
-              signed in to. Your plan sign-in stays as it is, and keeps paying for your usage.
+              signed in to. Your plan sign-in stays as it is, and keeps paying for your usage. Cursor&apos;s agent works from Cursor&apos;s own servers,
+              where the router cannot stand in, so if Cursor is there the command installs its hooks instead: they report your prompts, the commands
+              and edits the agent made, and the tokens each turn used.
             </p>
             <pre className="overflow-x-auto rounded-md border border-line bg-raised px-3 py-2 font-mono text-meta text-ink">{command}</pre>
             <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -102,7 +106,7 @@ export default async function SetupPage() {
             </div>
             <ul className="mt-4 list-disc space-y-1 pl-5 text-meta text-muted">
               <li>It reads which account each agent is signed in to and your email. It never reads or sends a password, an API key or a login token.</li>
-              <li>It changes two files, each backed up first, and <span className="font-mono">connect.py disconnect</span> undoes it.</li>
+              <li>It changes each agent&apos;s own settings file, backed up first, and <span className="font-mono">connect.py disconnect</span> undoes it.</li>
               <li>Add <span className="font-mono">--wait 120</span> to have it confirm that the router received your first request.</li>
             </ul>
             {command && (

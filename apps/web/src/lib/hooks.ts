@@ -1,5 +1,5 @@
 // Hook events from sessions the router never sees (spec § Harness integrations, Remote control
-// sessions). The install command's forwarder sends them with a per-person hook token, which says
+// sessions): Claude Code's remote control, and every Cursor session. The install command's forwarder sends them with a per-person hook token, which says
 // whose they are and allows nothing but adding events (spec § Sign-in and onboarding, Hook
 // authentication). They are masked here, before anything is stored, and the worker takes them from
 // `hook_event` (services/worker/src/hooks.ts).
@@ -53,7 +53,7 @@ const eventSchema = z.object({
   /** The forwarder's id for the event, the same on every retry. */
   id: z.string().min(1).max(200),
   kind: z.enum(["session_start", "prompt", "tool", "stop", "session_end", "usage"]),
-  harness: z.enum(["claude_code"]),
+  harness: z.enum(["claude_code", "cursor"]),
   sessionId: z.string().min(1).max(200),
   at: z.iso.datetime({ offset: true }),
   data: z.record(z.string(), z.unknown()).refine((d) => JSON.stringify(d).length <= MAX_EVENT_CHARS, "event too large"),

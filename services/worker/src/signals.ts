@@ -27,8 +27,9 @@ type ToolResult = Extract<Part, { type: "tool_result" }>;
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "str_replace_based_edit_tool", "str_replace_editor", "edit", "write"]);
-const SHELL_TOOLS = new Set(["Bash", "shell", "shell_command", "exec_command", "exec", "local_shell", "container.exec", "bash", "run_terminal_cmd"]);
+// Cursor names its tools by kind (`Shell`, `Write`, `Delete`), as its hooks report them.
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "str_replace_based_edit_tool", "str_replace_editor", "edit", "write", "Delete"]);
+const SHELL_TOOLS = new Set(["Bash", "shell", "shell_command", "exec_command", "exec", "local_shell", "container.exec", "bash", "run_terminal_cmd", "Shell"]);
 
 function unquote(literal: string): string {
   if (literal[0] === '"') {

@@ -20,10 +20,15 @@ Code's hooks (`connect.py hook`): it sends the dashboard each prompt, what each 
 file edit did, the agent's closing reply, and the tokens each model request used, read from the
 session's own record on this machine. A file edit is reported by its path only.
 
+Cursor's agent makes its model requests from Cursor's own servers, which the router cannot stand in
+for, so Cursor is always captured through its hooks, with or without --hooks-only: this file copies
+itself to `~/.cursor/hooks/` and runs on the hooks in `~/.cursor/hooks.json` (`connect.py hook
+--harness cursor`), sending the same things, with the tokens each turn used as Cursor reports them.
+
 What it reads: which account each agent is signed in to (an ID and your email). It never reads or
 sends a password, an API key or a login token. What it writes: `~/.claude/settings.json`,
-`~/.codex/config.toml` and `~/.config/opencode/opencode.json`, each backed up first, OpenCode's
-plugin, and its own notes in `~/.ambient-work/`.
+`~/.codex/config.toml`, `~/.config/opencode/opencode.json` and `~/.cursor/hooks.json`, each backed
+up first, OpenCode's plugin, and its own notes in `~/.ambient-work/`.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 HEADER = "x-litellm-api-key"
 BEGIN = "# >>> ambient-work (managed by the Ambient Work install command; `connect.py disconnect` removes it)"
@@ -76,6 +81,25 @@ CLAUDE_HOOKS = (
     ("Stop", None, False),
     ("SessionEnd", None, False),
 )
+# Cursor's tools as its hooks name them (Claude Code's Bash is its Shell, and Edit its Write).
+CURSOR_SHELL_TOOLS = ("Shell",)
+CURSOR_EDIT_TOOLS = ("Write", "Delete")
+CURSOR_TOOL_MATCHER = "|".join(CURSOR_SHELL_TOOLS + CURSOR_EDIT_TOOLS)
+# (event, tool matcher), as Cursor's hooks reference names them. Cursor waits for each hook but the
+# first and last, so they only write to disk and leave the sending to a detached process. The
+# closing reply comes from `afterAgentResponse`, which the editor runs and the CLI does not; the
+# turn's tokens come with `stop`.
+CURSOR_HOOKS = (
+    ("sessionStart", None),
+    ("beforeSubmitPrompt", None),
+    ("postToolUse", CURSOR_TOOL_MATCHER),
+    ("postToolUseFailure", CURSOR_TOOL_MATCHER),
+    ("afterAgentResponse", None),
+    ("stop", None),
+    ("sessionEnd", None),
+)
+# After these a session may sit idle, so their sender waits its turn rather than leave the events for the next hook.
+CURSOR_LAST = ("stop", "sessionEnd")
 TEXT_LIMIT = 20_000
 
 # OpenCode's plugin, written to ~/.config/opencode/plugins/. OpenCode keeps a shell command's exit code
@@ -159,7 +183,7 @@ class Skip(Exception):
 class Login:
     """How an agent is signed in. `plan` is a subscription sign-in; an API key needs a personal router key."""
 
-    kind: str  # "plan" | "api-key" | "none"
+    kind: str  # "plan" | "api-key" | "none" | "router-key" | "cursor" (its own sign-in; the email, when found)
     provider: str = ""
     account_id: str = ""
     email: str = ""
@@ -249,8 +273,34 @@ def detect_opencode(home: Path) -> Agent:
     return Agent("opencode", "OpenCode", installed, Login("router-key"), opencode_dir(home) / "opencode.json")
 
 
+def cursor_email(home: Path) -> str:
+    """The email Cursor is signed in with: the editor keeps it in its state database, the CLI in its
+    config. Only that one entry is read, never the login token stored beside it."""
+    for app_dir in (home / "Library" / "Application Support" / "Cursor", home / ".config" / "Cursor", home / "AppData" / "Roaming" / "Cursor"):
+        db = app_dir / "User" / "globalStorage" / "state.vscdb"
+        if not db.is_file():
+            continue
+        try:
+            import sqlite3
+
+            with contextlib.closing(sqlite3.connect(f"file:{urllib.parse.quote(str(db))}?mode=ro", uri=True, timeout=1)) as conn:
+                row = conn.execute("SELECT value FROM ItemTable WHERE key = 'cursorAuth/cachedEmail'").fetchone()
+        except Exception:  # noqa: BLE001 - no sqlite3 in this Python, or a database Cursor is busy with
+            continue
+        if row and isinstance(row[0], str) and "@" in row[0]:
+            return row[0].strip()
+    auth = read_json(home / ".cursor" / "cli-config.json").get("authInfo")
+    return str(auth.get("email") or "") if isinstance(auth, dict) else ""
+
+
+def detect_cursor(home: Path) -> Agent:
+    # Signed in to Cursor, not to a provider: its hooks say whose a session is, through the hook token.
+    installed = bool(shutil.which("cursor") or shutil.which("cursor-agent")) or (home / ".cursor").exists()
+    return Agent("cursor", "Cursor", installed, Login("cursor", email=cursor_email(home) if installed else ""), home / ".cursor" / "hooks.json")
+
+
 def detect(home: Path) -> List[Agent]:
-    return [detect_claude(home), detect_codex(home), detect_opencode(home)]
+    return [detect_claude(home), detect_codex(home), detect_opencode(home), detect_cursor(home)]
 
 
 # -- writing -------------------------------------------------------------------------------------
@@ -341,7 +391,7 @@ def is_ours(group: Any) -> bool:
 
 
 def drop_hooks(settings: Dict[str, Any], home: Path, state: Dict[str, Any], dry_run: bool) -> bool:
-    """Takes out the hooks this command added, and the files they use. Whatever else is in `hooks` stays."""
+    """Takes out the hooks this command added, and Claude Code's copy of the forwarder. Whatever else is in `hooks` stays."""
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     kept = {event: [g for g in groups if not is_ours(g)] if isinstance(groups, list) else groups for event, groups in hooks.items()}
     kept = {event: groups for event, groups in kept.items() if groups != []}
@@ -353,11 +403,25 @@ def drop_hooks(settings: Dict[str, Any], home: Path, state: Dict[str, Any], dry_
     else:
         settings.pop("hooks", None)
     if not dry_run:
-        for path in (hook_script(home), hook_config_path(home), outbox_path(home)):
-            with contextlib.suppress(OSError):
-                path.unlink()
-        shutil.rmtree(hook_dir(home) / "hook-state", ignore_errors=True)
+        with contextlib.suppress(OSError):
+            hook_script(home).unlink()
     return True
+
+
+def hooked(home: Path) -> bool:
+    """Whether a harness on this machine still runs the forwarder."""
+    configs = (home / ".claude" / "settings.json", cursor_config_path(home))
+    return any(path.exists() and HOOK_SCRIPT in path.read_text(encoding="utf-8") for path in configs)
+
+
+def tidy_hook_files(home: Path) -> None:
+    """Once no harness runs the forwarder, the files it shares go: its token, its queue and where it stopped reading."""
+    if hooked(home):
+        return
+    for path in (hook_config_path(home), outbox_path(home)):
+        with contextlib.suppress(OSError):
+            path.unlink()
+    shutil.rmtree(hook_dir(home) / "hook-state", ignore_errors=True)
 
 
 def connect_claude_hooks(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
@@ -394,6 +458,79 @@ def connect_claude_hooks(agent: Agent, state: Dict[str, Any], dry_run: bool) -> 
     write_text(agent.config, json.dumps(settings, indent=2) + "\n", dry_run)
     verb = "would write" if dry_run else "wrote"
     return notes + [f"{verb} {agent.config} and {script}", "it talks to Anthropic directly, so Remote Control works, and its hooks report each session"]
+
+
+def cursor_config_path(home: Path) -> Path:
+    return home / ".cursor" / "hooks.json"
+
+
+def cursor_hook_script(home: Path) -> Path:
+    return home / ".cursor" / "hooks" / HOOK_SCRIPT
+
+
+def drop_cursor_hooks(config: Dict[str, Any]) -> bool:
+    """Takes out the hooks this command added to Cursor's hooks file. Whatever else is in it stays."""
+    hooks = config.get("hooks") if isinstance(config.get("hooks"), dict) else {}
+    ours = lambda entry: isinstance(entry, dict) and HOOK_SCRIPT in str(entry.get("command") or "")  # noqa: E731
+    kept = {event: [e for e in entries if not ours(e)] if isinstance(entries, list) else entries for event, entries in hooks.items()}
+    kept = {event: entries for event, entries in kept.items() if entries != []}
+    if kept == hooks:
+        return False
+    if kept:
+        config["hooks"] = kept
+    else:
+        config.pop("hooks", None)
+    return True
+
+
+def connect_cursor_hooks(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    """Has Cursor's hooks report each session. Its agent's requests leave from Cursor's servers, so the router never sees them."""
+    home = agent.config.parent.parent
+    config = read_json(agent.config) if agent.config.exists() else {}
+    if agent.config.exists() and not config and agent.config.read_text(encoding="utf-8").strip() not in ("", "{}"):
+        raise Skip(f"{agent.config} is not valid JSON; fix it and run this again")
+    if "hooks" in config and not isinstance(config["hooks"], dict):
+        raise Skip(f"`hooks` in {agent.config} is not an object; fix it and run this again")
+
+    before = json.dumps(config, sort_keys=True)
+    drop_cursor_hooks(config)
+    config.setdefault("version", 1)
+    hooks = config.setdefault("hooks", {})
+    script = cursor_hook_script(home)
+    command = f'python3 "{script}" hook --harness cursor'
+    for event, matcher in CURSOR_HOOKS:
+        hooks.setdefault(event, []).append({"command": command, **({"matcher": matcher} if matcher else {})})
+    current = script.exists() and script.read_bytes() == Path(__file__).read_bytes()
+    state["cursor_hooks"] = True
+    if current and json.dumps(config, sort_keys=True) == before:
+        return ["already connected through hooks"]
+    if not dry_run:
+        script.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__), script)
+        script.chmod(0o755)
+    write_text(agent.config, json.dumps(config, indent=2) + "\n", dry_run)
+    verb = "would write" if dry_run else "wrote"
+    return [f"{verb} {agent.config} and {script}", "its agent's requests leave from Cursor's servers, where the router cannot stand in, so its hooks report each session"]
+
+
+def disconnect_cursor(agent: Agent, state: Dict[str, Any], dry_run: bool) -> List[str]:
+    state.pop("cursor_hooks", None)
+    script = cursor_hook_script(agent.config.parent.parent)
+    if not dry_run:
+        with contextlib.suppress(OSError):
+            script.unlink()
+    if not agent.config.exists():
+        return []
+    config = read_json(agent.config)
+    if not drop_cursor_hooks(config):
+        return []
+    if set(config) <= {"version"} and not agent.config.with_name(agent.config.name + ".before-ambient-work").exists():
+        # This command made the file, and nothing else is in it.
+        if not dry_run:
+            agent.config.unlink()
+        return [f"removed {agent.config}"]
+    write_text(agent.config, json.dumps(config, indent=2) + "\n", dry_run)
+    return [f"restored {agent.config}"]
 
 
 def strip_managed(text: str) -> str:
@@ -557,7 +694,7 @@ def disconnect_opencode(agent: Agent, state: Dict[str, Any], dry_run: bool) -> L
 
 
 CONNECT = {"claude": connect_claude, "codex": connect_codex}
-DISCONNECT = {"claude": disconnect_claude, "codex": disconnect_codex, "opencode": disconnect_opencode}
+DISCONNECT = {"claude": disconnect_claude, "codex": disconnect_codex, "opencode": disconnect_opencode, "cursor": disconnect_cursor}
 
 
 # -- talking to the dashboard --------------------------------------------------------------------
@@ -585,13 +722,18 @@ def call(method: str, url: str, token: str = "", body: Optional[Dict[str, Any]] 
     return parsed if isinstance(parsed, dict) else {}
 
 
-def enrollment(agents: List[Agent], email: str) -> Optional[Dict[str, Any]]:
-    """What to tell the dashboard: the accounts the agents are signed in to, and whose they are."""
+def enrollment(agents: List[Agent], email: str, hooks: bool = False) -> Optional[Dict[str, Any]]:
+    """What to tell the dashboard: the accounts the agents are signed in to, and whose they are.
+
+    A machine whose sessions are captured through hooks may have no provider account to tell (Cursor
+    signs in to Cursor); its hook token says whose its sessions are, so the email is enough.
+    """
     plans = [a.login for a in agents if a.login.kind == "plan"]
-    address = email or next((p.email for p in plans if p.email), "")
-    if not plans or not address:
+    logins = plans + [a.login for a in agents if a.login.kind == "cursor"]
+    address = email or next((p.email for p in logins if p.email), "")
+    if not (plans or hooks) or not address:
         return None
-    name = next((p.name for p in plans if p.name), "")
+    name = next((p.name for p in logins if p.name), "")
     return {"email": address, **({"name": name} if name else {}), "accounts": [{"provider": p.provider, "accountId": p.account_id} for p in plans]}
 
 
@@ -602,10 +744,11 @@ def status_of(dashboard: str, token: str, login: Login) -> Dict[str, Any]:
 
 # -- the hook forwarder ---------------------------------------------------------------------------
 #
-# What Claude Code runs on each hook event once connected with --hooks-only (`connect.py hook`). It
-# must never fail, print anything (Claude Code reads a hook's output) or keep the agent waiting, so
-# it swallows every error and notes it in ~/.ambient-work/hook.log. Events wait in an outbox on disk
-# until the dashboard has them.
+# What Claude Code runs on each hook event once connected with --hooks-only (`connect.py hook`), and
+# Cursor once connected at all (`connect.py hook --harness cursor`). It must never fail, print
+# anything (Claude Code reads a hook's output; Cursor gets `{}`, an answer that asks for nothing) or
+# keep the agent waiting, so it swallows every error and notes it in ~/.ambient-work/hook.log.
+# Events wait in an outbox on disk until the dashboard has them.
 
 
 def hook_dir(home: Path) -> Path:
@@ -759,6 +902,103 @@ def hook_events(p: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [{"id": uuid.uuid4().hex, "kind": kind, "harness": "claude_code", "sessionId": p["session_id"], "at": now_iso(), "data": data}]
 
 
+def cursor_shell_result(raw: Any) -> Tuple[str, Optional[int]]:
+    """A shell command's output and exit code from Cursor's tool result, which comes as JSON text. No code is None, never 0."""
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return raw, None
+    if not isinstance(value, dict):
+        return ("" if value is None else str(value)), None
+    code = next((value[k] for k in ("exitCode", "exit_code") if isinstance(value.get(k), int) and not isinstance(value.get(k), bool)), None)
+    parts = [str(value[k]) for k in ("output", "stdout", "stderr") if isinstance(value.get(k), str) and value[k]]
+    # A shape not seen before keeps its text whole, so the output can still speak for itself.
+    return ("\n".join(parts) if parts or code is not None else json.dumps(value)), code
+
+
+def cursor_tool_data(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """What a Cursor tool did: a command and its output, or which file was written or deleted. Never a file's contents."""
+    tool = str(p.get("tool_name") or "")
+    given = p.get("tool_input") if isinstance(p.get("tool_input"), dict) else {}
+    failed = p.get("hook_event_name") == "postToolUseFailure"
+    # A tool the person refused never ran.
+    if failed and p.get("failure_type") == "permission_denied":
+        return None
+    # One they stopped says nothing about how it would have gone.
+    stopped = failed and bool(p.get("is_interrupt"))
+    if tool in CURSOR_SHELL_TOOLS:
+        if failed:
+            output = str(p.get("error_message") or "")
+            exited = None if stopped else re.search(r"exit(?:ed with)? code:? (\d+)", output, re.IGNORECASE)
+            code: Optional[int] = int(exited.group(1)) if exited else None
+        else:
+            output, code = cursor_shell_result(p.get("tool_output"))
+        data: Dict[str, Any] = {"input": {"command": clip(str(given.get("command") or ""), 4000)}, "output": clip(output), "exitCode": code}
+        # Without an exit code a run that finished is not known to have passed: its output has to say so.
+        ok: Optional[bool] = None if stopped else False if failed else (True if code is not None else None)
+    elif tool in CURSOR_EDIT_TOOLS:
+        path = given.get("file_path") or given.get("path") or given.get("target_file") or ""
+        data, ok = {"input": {"file_path": str(path)}, "output": "", "exitCode": None}, not failed
+    else:
+        return None
+    data.update({"toolUseId": p.get("tool_use_id"), "tool": tool, "ok": ok, "promptId": p.get("generation_id")})
+    return data
+
+
+def cursor_usage(p: Dict[str, Any], session: str) -> List[Dict[str, Any]]:
+    """The tokens a turn used, which Cursor puts on `stop` and `afterAgentResponse`, summed over the turn's model requests.
+
+    Its input count includes the cache reads and writes; here it is what was neither, as Claude Code
+    counts it. A subagent's requests are not in it.
+    """
+    generation = str(p.get("generation_id") or "")
+    fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    if not generation or not any(isinstance(p.get(k), (int, float)) for k in fields):
+        return []
+    n = {k: int(p[k]) if isinstance(p.get(k), (int, float)) and p[k] > 0 else 0 for k in fields}
+    data: Dict[str, Any] = {
+        "requestId": generation, "model": str(p.get("model") or p.get("model_id") or ""),
+        "input": max(0, n["input_tokens"] - n["cache_read_tokens"] - n["cache_write_tokens"]), "output": n["output_tokens"],
+        "cacheRead": n["cache_read_tokens"], "cacheWrite": n["cache_write_tokens"], "cacheWrite1h": 0, "promptId": generation,
+    }
+    if p.get("cursor_version"):
+        data["version"] = str(p["cursor_version"])[:40]
+    # Both events report the same turn; one id makes the dashboard keep it once.
+    return [{"id": f"usage:{generation}", "kind": "usage", "harness": "cursor", "sessionId": session, "at": now_iso(), "data": data}]
+
+
+def cursor_events(p: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The event Cursor reported, as the dashboard takes it. Its conversation is the session, and each prompt's generation the turn."""
+    name = p.get("hook_event_name")
+    session = str(p.get("conversation_id") or p.get("session_id") or "")
+    if not session:
+        return []
+    roots = p.get("workspace_roots") if isinstance(p.get("workspace_roots"), list) else []
+    cwd = os.environ.get("CURSOR_PROJECT_DIR") or (str(roots[0]) if roots else "") or str(p.get("cwd") or "")
+    generation = p.get("generation_id")
+    usage: List[Dict[str, Any]] = []
+    if name == "sessionStart":
+        kind, data = "session_start", {**place(cwd), "source": p.get("composer_mode")}
+    elif name == "beforeSubmitPrompt":
+        kind, data = "prompt", {**place(cwd), "promptId": generation, "prompt": str(p.get("prompt") or "")[:TEXT_LIMIT]}
+    elif name in ("postToolUse", "postToolUseFailure"):
+        kind, found = "tool", cursor_tool_data(p)
+        if found is None:
+            return []
+        data = found
+    elif name == "afterAgentResponse":
+        kind, data, usage = "stop", {"promptId": generation, "lastMessage": str(p.get("text") or "")[:TEXT_LIMIT]}, cursor_usage(p, session)
+    elif name == "stop":
+        kind, data, usage = "stop", {"promptId": generation}, cursor_usage(p, session)
+    elif name == "sessionEnd":
+        kind, data = "session_end", {"reason": p.get("reason")}
+    else:
+        return []
+    return [{"id": uuid.uuid4().hex, "kind": kind, "harness": "cursor", "sessionId": session, "at": now_iso(), "data": data}] + usage
+
+
 def usage_events(home: Path, p: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The model requests written to the session's transcript since the last look: model and tokens only.
 
@@ -873,10 +1113,11 @@ def flush(home: Path, config: Dict[str, Any], wait: bool = False) -> None:
                 note(home, RuntimeError(f"the dashboard refused a batch of {len(lines)} events (HTTP {status}); they were dropped"))
 
 
-def spawn_flusher(home: Path) -> None:
-    """Sends in a process of its own, so the hook that asked returns at once."""
+def spawn_flusher(home: Path, wait: bool = True) -> None:
+    """Sends in a process of its own, so the hook that asked returns at once. One that does not
+    `wait` gives up while another is sending; the events go with that one or with the next hook."""
     subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "hook", "--flush", "--home", str(home)],
+        [sys.executable, str(Path(__file__).resolve()), "hook", "--flush", "wait" if wait else "try", "--home", str(home)],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
     )
 
@@ -890,25 +1131,37 @@ def note(home: Path, err: BaseException) -> None:
 
 
 def hook_home(args: argparse.Namespace) -> Path:
-    """The home directory this copy was installed into: it lives in <home>/.claude/hooks/."""
+    """The home directory this copy was installed into: it lives in <home>/.claude/hooks/ or <home>/.cursor/hooks/."""
     script = Path(__file__).resolve()
-    if script.parent.name == "hooks" and script.parent.parent.name == ".claude":
+    if script.parent.name == "hooks" and script.parent.parent.name in (".claude", ".cursor"):
         return script.parent.parent.parent
     return Path(args.home)
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
     home = hook_home(args)
+    cursor = args.harness == "cursor"
     try:
         config = read_json(hook_config_path(home))
         if not config.get("dashboard") or not config.get("token"):
             return 0
         if args.flush:
-            flush(home, config, wait=True)
+            flush(home, config, wait=args.flush == "wait")
             return 0
         payload = json.loads(sys.stdin.read() or "{}")
-        # A routed session is the router's to capture.
-        if not isinstance(payload, dict) or not payload.get("session_id") or routed():
+        if not isinstance(payload, dict):
+            return 0
+        if cursor:
+            events = cursor_events(payload)
+            if events:
+                with file_lock(hook_dir(home) / "outbox.lock"):
+                    append_outbox(home, events)
+                # Cursor waits for its hooks, so none of them sends in place.
+                spawn_flusher(home, wait=payload.get("hook_event_name") in CURSOR_LAST)
+            return 0
+        # A routed session is the router's to capture. Cursor runs Claude Code's hooks too (its
+        # third-party hooks setting, on by default), with payloads of its own: its own hooks report those.
+        if not payload.get("session_id") or routed() or "cursor_version" in payload:
             return 0
         events = hook_events(payload)
         with file_lock(hook_dir(home) / "outbox.lock"):
@@ -922,6 +1175,11 @@ def cmd_hook(args: argparse.Namespace) -> int:
             spawn_flusher(home)
     except Exception as err:  # noqa: BLE001 - a hook must never fail the agent
         note(home, err)
+    finally:
+        if cursor and not args.flush:
+            # Cursor reads a hook's output as JSON. An empty answer allows, blocks and adds nothing.
+            with contextlib.suppress(OSError):
+                print("{}", flush=True)
     return 0
 
 
@@ -950,20 +1208,26 @@ def say(text: str = "") -> None:
 def cmd_connect(args: argparse.Namespace) -> int:
     home = Path(args.home)
     state = read_json(state_path(home))
-    if not args.hooks_only:
+    agents = [a for a in detect(home) if a.installed]
+    if not agents:
+        say("None of Claude Code, Codex, OpenCode and Cursor is installed on this machine. Nothing was changed.")
+        return 1
+    if not args.hooks_only and any(a.key != "cursor" for a in agents):
         try:
             call("GET", f"{args.router}/health/liveliness", timeout=8)
         except RuntimeError as err:
             say(f"The router does not answer ({err}). Nothing was changed.")
             return 1
 
-    agents = [a for a in detect(home) if a.installed]
-    if not agents:
-        say("None of Claude Code, Codex and OpenCode is installed on this machine. Nothing was changed.")
-        return 1
     connected: List[Agent] = []
     for agent in agents:
         try:
+            if agent.key == "cursor":
+                # Whichever way Claude Code goes: Cursor's requests never pass through the router.
+                notes = connect_cursor_hooks(agent, state, args.dry_run)
+                connected.append(agent)
+                say(f"{agent.label}: {'; '.join(notes)}")
+                continue
             if agent.key == "opencode":
                 if not args.router:
                     raise Skip("it goes through the router, so this needs --router")
@@ -986,21 +1250,24 @@ def cmd_connect(args: argparse.Namespace) -> int:
         except Skip as why:
             say(f"{agent.label}: skipped, {why}")
     save_state(home, state, args.dry_run)
+    if not args.dry_run:
+        tidy_hook_files(home)
     if not connected:
         return 1
     if args.dry_run:
         say("Dry run: nothing was written and the dashboard was not told.")
         return 0
 
-    if not any(a.login.kind == "plan" for a in connected):
+    hooked_agents = [a for a in connected if a.key == "cursor" or (args.hooks_only and a.key == "claude")]
+    if not hooked_agents and not any(a.login.kind == "plan" for a in connected):
         # Only OpenCode: its key already says whose its work is.
         say("Restart any open OpenCode sessions so they pick up the change.")
         return 0
-    payload = enrollment(connected, args.email)
+    payload = enrollment(connected, args.email, hooks=bool(hooked_agents))
     if not payload:
         say("Connected, but no email was found on the sign-in. Run again with --email you@example.com so your work shows under your name.")
         return 1
-    if args.hooks_only:
+    if hooked_agents:
         # The dashboard issues this machine a hook token of its own, named after it.
         payload["hooks"] = {"machine": socket.gethostname()[:100] or "this machine"}
     try:
@@ -1011,15 +1278,15 @@ def cmd_connect(args: argparse.Namespace) -> int:
     earlier = f" {who['calls']} earlier calls are now yours." if who.get("calls") else ""
     say(f"Registered as {who.get('email')}{' (new to the org)' if who.get('created') else ''}.{earlier}")
 
-    if args.hooks_only:
+    plans = [a for a in connected if a.login.kind == "plan" and a not in hooked_agents]
+    if hooked_agents:
         if not who.get("hookToken"):
             say("The dashboard issued no hook token, so the hooks have nothing to send with. It may be older than this command.")
             return 1
         write_hook_config(home, args.dashboard, str(who["hookToken"]))
-        say("Start a Claude Code session, or restart an open one: it shows up on your board a few seconds after your first prompt.")
-    elif args.wait:
-        say(f"Waiting up to {args.wait}s for your first request. Start a session in {connected[0].label} now.")
-        plans = [a for a in connected if a.login.kind == "plan"]
+        say(f"Start a {' or '.join(a.label for a in hooked_agents)} session, or restart an open one: it shows up on your board a few seconds after your first prompt.")
+    if plans and args.wait:
+        say(f"Waiting up to {args.wait}s for your first request. Start a session in {plans[0].label} now.")
         before = {a.key: status_of(args.dashboard, args.token, a.login).get("calls", 0) for a in plans}
         deadline = time.time() + args.wait
         seen = None
@@ -1027,7 +1294,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
             time.sleep(3)
             seen = next((a for a in plans if status_of(args.dashboard, args.token, a.login).get("calls", 0) > before[a.key]), None)
         say(f"{seen.label} is connected: the router has your request." if seen else "Nothing arrived yet. Your sessions will show up once you start one; restart any that were already open.")
-    else:
+    elif plans or any(a.key == "opencode" for a in connected):
         say("Restart any open sessions so they pick up the change.")
     if who.get("board"):
         say(f"Your board: {who['board']}")
@@ -1041,9 +1308,12 @@ def cmd_status(args: argparse.Namespace) -> int:
             say(f"{agent.label}: not installed")
             continue
         text = agent.config.read_text(encoding="utf-8") if agent.config.exists() else ""
-        pointed = args.router in text if args.router else (BEGIN in text or "ANTHROPIC_BASE_URL" in text or (agent.key == "opencode" and plugin_path(agent).exists()))
-        hooked = agent.key == "claude" and HOOK_SCRIPT in text
-        signed = {"plan": "signed in with a plan", "api-key": "signed in with an API key", "router-key": "runs on a personal router key", "none": "not signed in"}[agent.login.kind]
+        pointed = agent.key != "cursor" and (args.router in text if args.router else (BEGIN in text or "ANTHROPIC_BASE_URL" in text or (agent.key == "opencode" and plugin_path(agent).exists())))
+        hooked = agent.key in ("claude", "cursor") and HOOK_SCRIPT in text
+        signed = {
+            "plan": "signed in with a plan", "api-key": "signed in with an API key", "router-key": "runs on a personal router key", "none": "not signed in",
+            "cursor": f"signed in as {agent.login.email}" if agent.login.email else "no sign-in found",
+        }[agent.login.kind]
         line = f"{agent.label}: {'captured through its hooks' if hooked else 'points at the router' if pointed else 'not connected'}; {signed}"
         problems = hook_dir(home) / "hook.log"
         if hooked and problems.exists():
@@ -1065,6 +1335,8 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
     for agent in detect(home):
         done += DISCONNECT[agent.key](agent, state, args.dry_run)
     save_state(home, state, args.dry_run)
+    if not args.dry_run:
+        tidy_hook_files(home)
     say("\n".join(done) if done else "Nothing to undo.")
     return 0
 
@@ -1080,7 +1352,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
     parser.add_argument("--key", default=os.environ.get("AMBIENT_ROUTER_KEY", ""), help="your personal router key (awk_...), for OpenCode; make one on the Setup page")
     parser.add_argument("--hooks-only", action="store_true", help="leave Claude Code talking to Anthropic directly, so Remote Control works, and capture it through its hooks")
-    parser.add_argument("--flush", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--harness", default="claude_code", choices=["claude_code", "cursor"], help=argparse.SUPPRESS)
+    parser.add_argument("--flush", nargs="?", const="wait", choices=["wait", "try"], help=argparse.SUPPRESS)
     parser.add_argument("--home", default=str(Path.home()), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.router = args.router.rstrip("/")

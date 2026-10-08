@@ -1,6 +1,7 @@
 // Hook-captured sessions (spec § Harness integrations, Remote control sessions). Claude Code's remote
-// control refuses a custom base URL, so those sessions never reach the router. The install command's
-// forwarder sends their hook events to the dashboard instead, which masks them and leaves them in
+// control refuses a custom base URL, and Cursor's agent makes its requests from Cursor's servers, so
+// those sessions never reach the router. The install command's forwarder sends their hook events to
+// the dashboard instead, which masks them and leaves them in
 // `hook_event`. This turns them into the same session, turns, signals, calls and tasks a routed
 // session gets, under the same per-session lock, and deletes each event once it is done.
 //
@@ -53,7 +54,8 @@ interface SessionKey {
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
-const adapterFor = (harness: Harness): HarnessAdapter => ADAPTERS.find((a) => a.id === harness) ?? ADAPTERS[0];
+/** The harness's own rules for what a person wrote; one with no routed traffic (Cursor) gets the plain ones. */
+const adapterFor = (harness: Harness): HarnessAdapter => ADAPTERS.find((a) => a.id === harness) ?? ADAPTERS.find((a) => a.id === "other")!;
 
 /** A typed prompt as a one-message conversation, so the adapter's rules for what a person wrote apply. */
 function asTranscript(prompt: string): Transcript {
@@ -270,7 +272,9 @@ class SessionRun {
     const rules = await this.rulesOf(taskId);
     const exitCode = typeof d.exitCode === "number" ? d.exitCode : null;
     const asked: Msg = { role: "assistant", parts: [{ type: "tool_call", id, name, input: d.input ?? {} }] };
-    const answered: Msg = { role: "user", parts: [{ type: "tool_result", id, output: str(d.output) ?? "", isError: d.ok === false, exitCode }] };
+    // `ok` is null when the harness did not say how the tool went (Cursor, without an exit code): unknown, not a success.
+    const isError = typeof d.ok === "boolean" ? !d.ok : null;
+    const answered: Msg = { role: "user", parts: [{ type: "tool_result", id, output: str(d.output) ?? "", isError, exitCode }] };
     const found = extractSignals([asked, answered], [answered], rules);
     if (found.branch) s.branch = found.branch;
     if (found.repo) s.repo = found.repo;
@@ -308,7 +312,8 @@ class SessionRun {
   /**
    * One model request, read by the forwarder from the harness's own transcript: its tokens and, at
    * list price, its cost. It belongs to the turn that was open when it was made, whenever it arrives.
-   * With no session (the kill switch), only the cost is kept.
+   * With no session (the kill switch), only the cost is kept. Cursor reports a whole turn's requests
+   * as one, from its `stop` hook, under the turn's generation id.
    */
   async usage(e: HookEventRow, s: SessionRow | null): Promise<void> {
     const d = e.data;

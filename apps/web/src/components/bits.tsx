@@ -24,7 +24,7 @@ export function Avatar({ name }: { name: string | null }) {
   );
 }
 
-const MONOGRAM: Record<Harness, string> = { claude_code: "CC", codex: "CX", opencode: "OC", other: "··" };
+const MONOGRAM: Record<Harness, string> = { claude_code: "CC", codex: "CX", opencode: "OC", cursor: "CU", other: "··" };
 
 export function HarnessBadge({ harness }: { harness: Harness }) {
   return (

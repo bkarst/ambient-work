@@ -2,7 +2,7 @@ import { ZodError } from "zod";
 import { hookSender, ingestHookEvents } from "@/lib/hooks";
 
 // The install command's hook forwarder posts here: events from sessions the router never sees, such
-// as Claude Code's remote control. Body: `{ events: [{ id, kind, harness, sessionId, at, data }] }`.
+// as Claude Code's remote control, and every Cursor session. Body: `{ events: [{ id, kind, harness, sessionId, at, data }] }`.
 export async function POST(request: Request) {
   const sender = await hookSender(request);
   if (!sender) return Response.json({ error: "The hook token is missing, revoked or wrong" }, { status: 401 });

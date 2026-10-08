@@ -2,7 +2,8 @@
 export const TASK_STATUSES = ["planned", "in_progress", "tested", "completed", "deployed"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-export type Harness = "claude_code" | "codex" | "opencode" | "other";
+/** `cursor` is captured only through its hooks: its agent's requests leave from Cursor's servers, never through the router. */
+export type Harness = "claude_code" | "codex" | "opencode" | "cursor" | "other";
 
 /**
  * The releases of each harness a real session has been captured from and checked against (spec §

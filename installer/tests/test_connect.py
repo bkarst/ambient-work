@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -372,6 +373,100 @@ class ConnectTest(unittest.TestCase):
         self.assertEqual(Dashboard.seen, [])
         self.assertIn("Restart any open OpenCode sessions", out)
 
+    def cursor(self, email="dev@example.com"):
+        """Cursor's editor, signed in: its state database holds the email, and the login token beside it."""
+        (self.home / ".cursor").mkdir()
+        if email is None:
+            return
+        db = self.home / "Library" / "Application Support" / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        db.parent.mkdir(parents=True)
+        with contextlib.closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+            conn.executemany("INSERT INTO ItemTable VALUES (?, ?)", [("cursorAuth/cachedEmail", email), ("cursorAuth/accessToken", "cursor-login-token-for-tests")])
+
+    def only_cursor(self, email="cursor@example.com"):
+        for path in (self.home / ".claude.json", self.home / ".claude" / "settings.json", self.home / ".codex" / "auth.json", self.home / ".codex" / "config.toml"):
+            path.unlink()
+        (self.home / ".claude").rmdir()
+        (self.home / ".codex").rmdir()
+        self.cursor(email)
+
+    def test_cursor_is_captured_through_its_hooks_whichever_way_claude_code_goes(self):
+        self.cursor()
+        code, out = self.connect()
+        self.assertEqual(code, 0, out)
+        hooks_file = self.home / ".cursor" / "hooks.json"
+        script = self.home / ".cursor" / "hooks" / "ambient-work.py"
+        self.assertEqual(script.read_bytes(), Path(connect.__file__).read_bytes())
+        written = json.loads(hooks_file.read_text())
+        self.assertEqual(written["version"], 1)
+        events = {event: entries[0] for event, entries in written["hooks"].items()}
+        self.assertEqual(sorted(events), ["afterAgentResponse", "beforeSubmitPrompt", "postToolUse", "postToolUseFailure", "sessionEnd", "sessionStart", "stop"])
+        self.assertEqual(events["postToolUse"], {"command": f'python3 "{script}" hook --harness cursor', "matcher": "Shell|Write|Delete"})
+        self.assertEqual(events["stop"], {"command": f'python3 "{script}" hook --harness cursor'})
+        # Claude Code goes through the router, and the machine gets a hook token for Cursor.
+        self.assertEqual(json.loads((self.home / ".claude" / "settings.json").read_text())["env"]["ANTHROPIC_BASE_URL"], self.url)
+        self.assertEqual(Dashboard.seen[0]["hooks"], {"machine": connect.socket.gethostname()[:100] or "this machine"})
+        self.assertEqual(json.loads((self.home / ".ambient-work" / "hooks.json").read_text()), {"dashboard": self.url, "token": HOOK_TOKEN})
+        self.assertIn("Start a Cursor session", out)
+        # Only the email is read from Cursor's sign-in.
+        self.assertNotIn("cursor-login-token-for-tests", json.dumps(Dashboard.seen))
+        self.assertIn("Cursor: captured through its hooks; signed in as dev@example.com", self.run_cli("status")[1])
+
+        # Claude Code through its hooks too, then back to the router: Cursor's hooks, and what they send with, stay.
+        self.assertIn("Cursor: already connected through hooks", self.hooks_only()[1])
+        self.connect()
+        self.assertNotIn("hooks", json.loads((self.home / ".claude" / "settings.json").read_text()))
+        self.assertTrue((self.home / ".ambient-work" / "hooks.json").exists())
+        self.assertEqual(json.loads(hooks_file.read_text()), written)
+
+        self.run_cli("disconnect")
+        self.assertFalse(hooks_file.exists())
+        self.assertFalse(script.exists())
+        self.assertFalse((self.home / ".ambient-work" / "hooks.json").exists())
+
+    def test_cursor_hooks_of_your_own_are_kept(self):
+        self.cursor()
+        mine = {"version": 1, "hooks": {"beforeShellExecution": [{"command": "./audit.sh", "matcher": "rm"}], "stop": [{"command": "say done"}]}}
+        path = self.home / ".cursor" / "hooks.json"
+        path.write_text(json.dumps(mine))
+        self.connect()
+        hooks = json.loads(path.read_text())["hooks"]
+        self.assertEqual(hooks["beforeShellExecution"], mine["hooks"]["beforeShellExecution"])
+        self.assertEqual([e["command"] for e in hooks["stop"]][0], "say done")
+        self.assertEqual(len(hooks["stop"]), 2)
+        self.assertEqual(self.connect()[1].count("Cursor: already connected through hooks"), 1)
+        self.run_cli("disconnect")
+        self.assertEqual(json.loads(path.read_text()), mine)
+
+    def test_leaves_a_cursor_hooks_file_it_cannot_read_alone(self):
+        self.cursor()
+        path = self.home / ".cursor" / "hooks.json"
+        path.write_text("{ not json")
+        _, out = self.connect()
+        self.assertIn("Cursor: skipped", out)
+        self.assertEqual(path.read_text(), "{ not json")
+        # The others still connect, and no hook token is asked for.
+        self.assertNotIn("hooks", Dashboard.seen[0])
+
+    def test_a_machine_with_only_cursor_registers_with_cursors_email_and_needs_no_router(self):
+        self.only_cursor()
+        code, out = self.run_cli("--router", "http://127.0.0.1:9", "--dashboard", self.url, "--token", TOKEN)
+        self.assertEqual(code, 0, out)
+        # No provider account to tie: the hook token says whose its sessions are.
+        self.assertEqual(Dashboard.seen, [{"email": "cursor@example.com", "accounts": [], "hooks": {"machine": connect.socket.gethostname()[:100] or "this machine"}}])
+        self.assertNotIn("Restart any open sessions", out)
+
+    def test_a_cursor_sign_in_with_no_email_found_needs_one_given(self):
+        self.only_cursor(email=None)
+        code, out = self.connect()
+        self.assertEqual(code, 1)
+        self.assertIn("Run again with --email", out)
+        self.assertIn("Cursor: captured through its hooks; no sign-in found", self.run_cli("status")[1])
+        code, out = self.connect("--email", "dev@example.com")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(Dashboard.seen[-1]["email"], "dev@example.com")
+
     def test_says_when_opencode_is_a_release_it_was_not_checked_against(self):
         self.assertEqual(connect.opencode_version_note("1.18.35"), "")
         self.assertIn("older than any release", connect.opencode_version_note("0.5.29"))
@@ -420,12 +515,17 @@ class ForwarderTest(unittest.TestCase):
         # A subagent's file is written while the reply streams: only the line with a stop reason is final.
         self.write(self.transcript.parent / "s-1" / "subagents" / "agent-a97.jsonl", [{"type": "user", "promptId": "p-1", "isSidechain": True}, self.reply("req_2", "thinking", None, 3), self.reply("req_2", "text", "end_turn", 99)])
         self.base = {"session_id": "s-1", "transcript_path": str(self.transcript), "cwd": str(self.repo), "permission_mode": "default"}
-        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_BASE_URL", "CLAUDE_PROJECT_DIR")}
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_BASE_URL", "CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR")}
         self.env = mock.patch.dict(os.environ, env, clear=True)
         self.env.start()
         # The last hook of a session sends from a detached process; here it sends in place.
-        self.spawn = mock.patch.object(connect, "spawn_flusher", lambda home: connect.flush(home, connect.read_json(connect.hook_config_path(home)), wait=True))
+        self.spawn = mock.patch.object(connect, "spawn_flusher", lambda home, wait=True: connect.flush(home, connect.read_json(connect.hook_config_path(home)), wait=True))
         self.spawn.start()
+        # As Cursor sends every hook (its hooks reference, 3.11): the conversation, the prompt's generation, where it works.
+        self.cursor_base = {
+            "conversation_id": "c-1", "generation_id": "g-1", "model": "claude-sonnet-4-6", "hook_event_name": "", "cursor_version": "3.11.0",
+            "workspace_roots": [str(self.repo)], "user_email": "dev@example.com", "transcript_path": None,
+        }
 
     def tearDown(self):
         self.spawn.stop()
@@ -449,6 +549,13 @@ class ForwarderTest(unittest.TestCase):
             code = connect.main(["hook", "--home", str(self.home)])
         # A hook's output is read by Claude Code; this one says nothing, and never fails.
         self.assertEqual((code, out.getvalue()), (0, ""))
+
+    def cursor_hook(self, name: str, **fields):
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**self.cursor_base, "hook_event_name": name, **fields}))), contextlib.redirect_stdout(out):
+            code = connect.main(["hook", "--harness", "cursor", "--home", str(self.home)])
+        # Cursor reads a hook's output as JSON: this one answers with nothing to say, and never fails.
+        self.assertEqual((code, out.getvalue()), (0, "{}\n"))
 
     def sent(self, kind=None):
         events = [e for batch in Dashboard.batches for e in batch]
@@ -525,6 +632,68 @@ class ForwarderTest(unittest.TestCase):
             self.assertEqual(connect.main(["hook", "--home", str(self.home)]), 0)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("JSONDecodeError", (self.home / ".ambient-work" / "hook.log").read_text())
+
+    # Cursor, with payloads as its hooks reference documents them; no real session has been captured yet.
+
+    def test_sends_a_cursor_session_as_the_dashboard_takes_it(self):
+        self.cursor_hook("sessionStart", session_id="c-1", is_background_agent=False, composer_mode="agent")
+        self.cursor_hook("beforeSubmitPrompt", prompt="The tests fail. Fix calc.py.", attachments=[])
+        # Shell results come as JSON text; the cwd is empty on shell calls, so the workspace root says where.
+        self.cursor_hook("postToolUse", tool_name="Shell", tool_use_id="t-1", cwd="", duration=900, tool_input={"command": "python3 -m unittest -q", "cwd": "", "timeout": 30000}, tool_output=json.dumps({"output": "FAIL: test_add\n\nFAILED (failures=1)", "exitCode": 1}))
+        self.cursor_hook("postToolUse", tool_name="Write", tool_use_id="t-2", cwd="", duration=40, tool_input={"file_path": f"{self.repo}/calc.py", "contents": "def add(a, b):\n    return a + b\n"}, tool_output="{}")
+        self.cursor_hook("postToolUse", tool_name="Shell", tool_use_id="t-3", cwd="", duration=800, tool_input={"command": "python3 -m unittest -q"}, tool_output=json.dumps({"output": "Ran 1 test\n\nOK", "exitCode": 0}))
+        # A command the person refused never ran.
+        self.cursor_hook("postToolUseFailure", tool_name="Shell", tool_use_id="t-4", cwd="", tool_input={"command": "git push"}, error_message="Denied", failure_type="permission_denied", duration=0, is_interrupt=False)
+        usage = {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 800, "cache_write_tokens": 100}
+        self.cursor_hook("afterAgentResponse", text="Fixed: add now adds.", **usage)
+        self.cursor_hook("stop", status="completed", loop_count=0, **usage)
+        self.cursor_hook("sessionEnd", session_id="c-1", reason="completed", duration_ms=60000, is_background_agent=False, final_status="completed")
+
+        self.assertEqual([e["kind"] for e in self.sent()], ["session_start", "prompt", "tool", "tool", "tool", "stop", "usage", "stop", "usage", "session_end"])
+        self.assertTrue(all((e["harness"], e["sessionId"]) == ("cursor", "c-1") for e in self.sent()))
+        prompt = self.sent("prompt")[0]
+        self.assertEqual(prompt["data"], {"cwd": str(self.repo), "branch": "fix-add", "repo": "acme/hook-demo", "promptId": "g-1", "prompt": "The tests fail. Fix calc.py."})
+        failed, edit, passed = self.sent("tool")
+        self.assertEqual((failed["data"]["ok"], failed["data"]["exitCode"], failed["data"]["output"]), (True, 1, "FAIL: test_add\n\nFAILED (failures=1)"))
+        self.assertEqual((passed["data"]["tool"], passed["data"]["exitCode"], passed["data"]["input"], passed["data"]["promptId"]), ("Shell", 0, {"command": "python3 -m unittest -q"}, "g-1"))
+        # A written file is reported by its path; what was in it never leaves the machine.
+        self.assertEqual(edit["data"]["input"], {"file_path": f"{self.repo}/calc.py"})
+        self.assertNotIn("return a + b", json.dumps(self.sent()))
+        self.assertEqual([e["data"] for e in self.sent("stop")], [{"promptId": "g-1", "lastMessage": "Fixed: add now adds."}, {"promptId": "g-1"}])
+        # The turn's tokens, reported by both events under one id, so the dashboard keeps them once.
+        # Cursor's input count includes the cache reads and writes; what is sent is what was neither.
+        self.assertEqual({e["id"] for e in self.sent("usage")}, {"usage:g-1"})
+        self.assertEqual(self.sent("usage")[0]["data"], {"requestId": "g-1", "model": "claude-sonnet-4-6", "input": 300, "output": 300, "cacheRead": 800, "cacheWrite": 100, "cacheWrite1h": 0, "promptId": "g-1", "version": "3.11.0"})
+        self.assertNotIn("t0ken", json.dumps(self.sent()))
+        self.assertFalse((self.home / ".ambient-work" / "outbox.jsonl").read_text())
+
+    def test_a_cursor_shell_result_without_an_exit_code_is_not_taken_for_a_pass(self):
+        self.cursor_hook("postToolUse", tool_name="Shell", tool_use_id="t-1", tool_input={"command": "pytest -q"}, tool_output=json.dumps({"stdout": "1 passed in 0.01s", "stderr": ""}))
+        self.cursor_hook("postToolUse", tool_name="Shell", tool_use_id="t-2", tool_input={"command": "pytest -q"}, tool_output=json.dumps({"result": {"lines": ["1 passed"]}}))
+        self.cursor_hook("postToolUseFailure", tool_name="Shell", tool_use_id="t-3", tool_input={"command": "pytest -q"}, error_message="Command failed with exit code 2", failure_type="error", duration=10, is_interrupt=False)
+        self.cursor_hook("postToolUseFailure", tool_name="Shell", tool_use_id="t-4", tool_input={"command": "pytest -q"}, error_message="Interrupted", failure_type="error", duration=10, is_interrupt=True)
+        # Tools that say nothing about where a task stands are not sent.
+        self.cursor_hook("postToolUse", tool_name="Read", tool_use_id="t-5", tool_input={"file_path": "x"}, tool_output="{}")
+        plain, unknown, failed, stopped = [e["data"] for e in self.sent("tool")]
+        self.assertEqual((plain["ok"], plain["exitCode"], plain["output"]), (None, None, "1 passed in 0.01s"))
+        # A result in a shape not seen before is kept as it came.
+        self.assertEqual((unknown["ok"], unknown["output"]), (None, '{"result": {"lines": ["1 passed"]}}'))
+        self.assertEqual((failed["ok"], failed["exitCode"]), (False, 2))
+        self.assertEqual((stopped["ok"], stopped["exitCode"]), (None, None))
+
+    def test_cursor_running_claude_codes_hooks_is_left_to_its_own(self):
+        # Cursor runs the hooks in ~/.claude/settings.json too, with payloads of its own. Its own hooks send those.
+        out = io.StringIO()
+        payload = {**self.cursor_base, "hook_event_name": "sessionStart", "session_id": "c-1", "composer_mode": "agent"}
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(out):
+            self.assertEqual(connect.main(["hook", "--home", str(self.home)]), 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(Dashboard.batches, [])
+
+    def test_a_cursor_turn_without_token_counts_sends_no_usage(self):
+        # Releases before Aug 2026 put no counts on `stop`, and the CLI never runs `afterAgentResponse`.
+        self.cursor_hook("stop", status="completed", loop_count=0)
+        self.assertEqual([e["kind"] for e in self.sent()], ["stop"])
 
 
 if __name__ == "__main__":

@@ -159,9 +159,15 @@ curl -fsSL http://localhost:4100/install | sh -s -- --token <enrollment token>
 It fetches `installer/connect.py` (plain Python 3, no dependencies), which finds Claude Code and
 Codex, points them at the router, and registers the account each is signed in to, so that person's
 work shows up under their name with nothing for an admin to do. Plan sign-ins stay as they are and
-keep paying. It reads an account ID and an email, never a password, key or token; it backs up the
-two files it changes; and `python3 connect.py disconnect` undoes it. `--dry-run` shows what it
+keep paying. It reads an account ID and an email, never a password, key or token; it backs up each
+file it changes; and `python3 connect.py disconnect` undoes it. `--dry-run` shows what it
 would do, and `--wait 120` has it confirm that the router received a first request.
+
+Cursor cannot go through the router: its agent makes its model requests from Cursor's servers. When
+the command finds Cursor (`~/.cursor`, or `cursor` or `cursor-agent` on the PATH) it writes
+`~/.cursor/hooks.json` instead, and Cursor's hooks send each session to the dashboard
+(`/api/v1/hooks`) with a hook token issued to that machine. The same happens for Claude Code with
+`--hooks-only`, which keeps Remote Control working.
 
 In development the enrollment token is `sk-dev-enroll` and the proxy has to run in subscription mode
 (`MODE=subscription router/dev-proxy.sh`).

@@ -39,13 +39,16 @@ export class EnrollError extends Error {
 
 const accountSchema = z.object({ provider: z.enum(["anthropic", "openai"]), accountId: z.string().trim().min(4).max(200) });
 
-export const enrollSchema = z.object({
-  email: z.string().trim().toLowerCase().pipe(z.email()),
-  name: z.string().trim().max(100).optional(),
-  accounts: z.array(accountSchema).min(1).max(4),
-  /** Set when this machine is to capture through hooks: the person gets a hook token for it, named after the machine. */
-  hooks: z.object({ machine: z.string().trim().max(100) }).optional(),
-});
+export const enrollSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().pipe(z.email()),
+    name: z.string().trim().max(100).optional(),
+    accounts: z.array(accountSchema).max(4),
+    /** Set when this machine is to capture through hooks: the person gets a hook token for it, named after the machine. */
+    hooks: z.object({ machine: z.string().trim().max(100) }).optional(),
+  })
+  // A machine with only Cursor has no provider account to tie: Cursor signs in to Cursor, and its hook token says whose its sessions are.
+  .refine((d) => d.accounts.length > 0 || d.hooks, { message: "Give an account, or ask for a hook token", path: ["accounts"] });
 
 /**
  * Ties the accounts to the person with that email, adding the person if the org does not know

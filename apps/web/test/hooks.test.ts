@@ -122,4 +122,15 @@ describe("hook events", () => {
     await expect(ingestHookEvents(sender, { events: [{ ...event("e-3", {}), kind: "secret_dump" }] })).rejects.toThrow(ZodError);
     await expect(ingestHookEvents(sender, { events: [{ ...event("e-4", {}), harness: "codex" }] })).rejects.toThrow(ZodError);
   });
+
+  it("come from Cursor on a machine with no provider account, under the person its token names", async () => {
+    // Cursor signs in to Cursor, so a machine with only Cursor has no account to tie; the email and the hook token are enough.
+    const done = await enroll({ email: "noor@acme.test", accounts: [], hooks: { machine: "noor-mbp" } });
+    expect(done).toMatchObject({ email: "noor@acme.test", created: true, calls: 0 });
+    const sender = (await hookSender(withToken(done.hookToken!)))!;
+    const [noor] = await db.select().from(user).where(eq(user.email, "noor@acme.test"));
+    expect(sender.userId).toBe(noor.id);
+    expect(await ingestHookEvents(sender, { events: [{ ...event("e-5", { promptId: "g-1", prompt: "Fix the flaky test" }), harness: "cursor", sessionId: "c-1" }] })).toEqual({ received: 1, accepted: 1 });
+    expect(await db.select({ harness: hookEvent.harness, sessionId: hookEvent.externalSessionId, userId: hookEvent.userId }).from(hookEvent)).toEqual([{ harness: "cursor", sessionId: "c-1", userId: noor.id }]);
+  });
 });
