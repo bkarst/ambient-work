@@ -53,8 +53,8 @@ groups:
         expr: ambient_stream_dead_letters > 0
         labels: { severity: warning }
         annotations:
-          summary: "{{ $value }} call records were parked after failing five times"
-          description: They are on the stream's :dead list and are not counted anywhere until replayed.
+          summary: "{{ $value }} call records, or notes of hook events dropped, were parked after failing five times"
+          description: They are on the stream's :dead list and none of that work is on the dashboard until replayed. A note of dropped hook events names the session and the error; the events themselves are gone.
       - alert: AmbientSummarizerFailing
         expr: >
           sum(rate(ambient_summarizer_requests_total{outcome!="ok"}[15m]))

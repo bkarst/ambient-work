@@ -6,6 +6,7 @@
     pnpm service logs [part...] [-f]                                the end of each log, or follow them
     pnpm service restart [part...]                                  pick up a change to the worker or the proxy
     pnpm service stop [part...]                                     off, now and at login
+    pnpm service retry                                              give the worker again what it set aside
 
 The parts are the proxy (router/dev-proxy.sh on :4000, in subscription mode unless --mode says
 otherwise), the worker, the dashboard (on :4100), and for start and stop the menu bar item: an icon
@@ -27,6 +28,7 @@ Python 3.8 or later and nothing else.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import plistlib
@@ -61,6 +63,8 @@ BANNER = "[service] starting "
 GROUP = "ambient-workers"
 # Where the Claude Code hook forwarder keeps events until the dashboard has them (installer/connect.py).
 FORWARDER = Path.home() / ".ambient-work"
+# The install command, whose forwarder keeps that queue and knows how to read it (`hook_backlog`).
+INSTALLER = REPO / "installer" / "connect.py"
 # The menu bar item: an agent of its own, built from menu-bar.swift on this Mac.
 MENU = "menu"
 MENU_SOURCE = REPO / "deploy" / "menu-bar.swift"
@@ -245,6 +249,78 @@ def waiting(env: Dict[str, str]) -> Tuple[int, int]:
             # acknowledged, plus not yet delivered.
             return count(info.get("pending")) + count(info.get("lag")), count(dead)
     return count(length), count(dead)
+
+
+def set_aside(env: Dict[str, str]) -> Tuple[int, Optional[float]]:
+    """How many things the worker gave up on and parked beside the stream, and when it parked the latest:
+    call records that failed five deliveries (consumer.ts), and notes of hook events it dropped (hooks.ts)."""
+    stream = env.get("AMBIENT_STREAM") or "ambient:calls"
+    count, latest = redis(env, ["XLEN", f"{stream}:dead"], ["XREVRANGE", f"{stream}:dead", "+", "-", "COUNT", "1"])
+    when = int(latest[0][0].split("-")[0]) / 1000 if isinstance(latest, list) and latest else None
+    return (count if isinstance(count, int) else 0), when
+
+
+def set_aside_row(count: int, latest: Optional[float]) -> Dict[str, str]:
+    """Work that never reached the dashboard: trouble until it is given back to the worker."""
+    when = f", the latest {time.strftime('%b %d %H:%M', time.localtime(latest))}" if latest else ""
+    return {
+        "name": "set aside", "state": f"{count} item{'' if count == 1 else 's'}", "level": "red",
+        "detail": f"not on the dashboard: the worker gave up on them after five tries{when}",
+        "note": "Why: pnpm service logs worker. Once fixed, pnpm service retry gives them back.",
+    }
+
+
+def hook_backlog() -> Dict[str, Any]:
+    """The forwarder's queue as the install command reads it: waiting, stuck or failing."""
+    spec = importlib.util.spec_from_file_location("connect", INSTALLER)
+    connect = importlib.util.module_from_spec(spec)
+    # Its dataclasses look their module up by name while it loads.
+    sys.modules["connect"] = connect
+    spec.loader.exec_module(connect)  # type: ignore[union-attr]
+    return connect.hook_backlog(FORWARDER.parent)
+
+
+def hooks_row(backlog: Dict[str, Any]) -> Dict[str, str]:
+    """The forwarder's queue as a row. Stuck or failing is trouble: no Claude Code work reaches the dashboard."""
+    n = backlog["waiting"]
+    if backlog["stuck"]:
+        since = time.strftime("%b %d %H:%M", time.localtime(backlog["oldest"]))
+        return {"name": "hooks", "state": f"{n} stuck", "level": "red", "detail": f"Claude Code events waiting since {since}: the dashboard has taken none since",
+                "note": "It fails on the oldest, or cannot be reached: pnpm service logs web"}
+    if backlog["failing"]:
+        return {"name": "hooks", "state": "failing", "level": "red", "detail": backlog["problem"], "note": "From ~/.ambient-work/hook.log. Events may be lost until it is fixed."}
+    if n:
+        return {"name": "hooks", "state": f"{n} waiting", "level": "yellow", "detail": "Claude Code events kept here until the next hook sends them", "note": ""}
+    return {"name": "hooks", "state": "sent", "level": "green", "detail": "no Claude Code events waiting on this machine", "note": ""}
+
+
+def retry() -> int:
+    """Puts the call records the worker set aside back on its stream, and clears the notes of hook events
+    it dropped, saying what they were: those events are gone. The worker is idempotent on a call's id,
+    so a record it did store in the end is not counted twice."""
+    env = dotenv()
+    stream = env.get("AMBIENT_STREAM") or "ambient:calls"
+    dead = f"{stream}:dead"
+    [entries] = redis(env, ["XRANGE", dead, "-", "+"])
+    if isinstance(entries, RedisError):
+        raise Problem(f"Could not read {dead}: {entries}")
+    records = [(entry_id, fields) for entry_id, fields in entries if "hooks" not in fields[::2]]
+    notes = [(entry_id, json.loads(dict(zip(fields[::2], fields[1::2]))["hooks"])) for entry_id, fields in entries if "hooks" in fields[::2]]
+    added = redis(env, *[["XADD", stream, "*", *fields] for _, fields in records]) if records else []
+    # A record leaves the list only once it is back on the stream.
+    back = [entry_id for (entry_id, _), reply in zip(records, added) if not isinstance(reply, RedisError)]
+    gone = back + [entry_id for entry_id, _ in notes]
+    if gone:
+        redis(env, ["XDEL", dead, *gone])
+    if not entries:
+        print("Nothing is set aside.")
+    if back:
+        print(f"Gave {len(back)} call record{'' if len(back) == 1 else 's'} back to the worker. Any it still fails on is set aside again after five tries; pnpm service status shows it.")
+    if len(back) < len(records):
+        print(f"{len(records) - len(back)} could not be put back on {stream} and are still set aside.", file=sys.stderr)
+    for _, note in notes:
+        print(f"Cleared: the worker dropped {note.get('events')} hook events of session {note.get('sessionId')} ({note.get('harness')}) at {note.get('at')}, after: {note.get('error')}. Those events cannot be given back.")
+    return 0 if len(back) == len(records) else 1
 
 
 # -- launchd --------------------------------------------------------------------------------------
@@ -575,21 +651,16 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
         row("postgres", "down", "red", f"nothing answers at {shown(pg)}; the worker waits for it")
     rd = redis_address(env)
     try:
-        undone, dead = waiting(env)
-        detail = f"{shown(rd)}, {undone} call record{'' if undone == 1 else 's'} waiting for the worker" + (f", {dead} set aside" if dead else "")
-        row("redis", "up", "green", detail)
+        undone, _ = waiting(env)
+        row("redis", "up", "green", f"{shown(rd)}, {undone} call record{'' if undone == 1 else 's'} waiting for the worker")
+        count, latest = set_aside(env)
+        if count:
+            rows.append(set_aside_row(count, latest))
     except (OSError, RedisError) as e:
         row("redis", "down", "red", f"{shown(rd)}: {e}" if reachable(rd) else f"nothing answers at {shown(rd)}")
 
     if (FORWARDER / "hooks.json").exists():
-        try:
-            queued = sum(1 for line in (FORWARDER / "outbox.jsonl").read_text(encoding="utf-8").splitlines() if line.strip())
-        except OSError:
-            queued = 0
-        if queued:
-            row("hooks", f"{queued} waiting", "yellow", "Claude Code events kept here until the dashboard answers")
-        else:
-            row("hooks", "sent", "green", "no Claude Code events waiting on this machine")
+        rows.append(hooks_row(hook_backlog()))
 
     menu = job(MENU)
     if menu:
@@ -604,8 +675,9 @@ def status(as_json: bool = False) -> int:
     """
     specs = {part: installed(part) for part in PARTS}
     rows = check(specs)
-    # Events still waiting to be sent, or a menu bar item someone quit, are worth showing but are not trouble.
-    healthy = all(r["level"] == "green" for r in rows if r["name"] not in ("hooks", MENU))
+    # Events waiting for the next hook to send them, or a menu bar item someone quit, are worth showing
+    # but are not trouble. Events stuck or a forwarder failing are: work stops reaching the dashboard.
+    healthy = all(r["level"] == "green" or (r["level"] == "yellow" and r["name"] in ("hooks", MENU)) for r in rows)
     if as_json:
         print(json.dumps({"on": any(specs.values()), "healthy": healthy, "dashboard": url("web"), "logs": str(LOGS), "rows": rows}))
     else:
@@ -801,7 +873,7 @@ def run(part: str, arch: Optional[str]) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="pnpm service", description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", metavar="{start,status,logs,restart,stop}")
+    commands = parser.add_subparsers(dest="command", metavar="{start,status,logs,restart,stop,retry}")
     p = commands.add_parser("start", help="on, now and at every login")
     p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (MENU,)) + " (default: all)")
     p.add_argument("--mode", choices=MODES, help="how the proxy reaches model providers (default: as before, else subscription)")
@@ -815,6 +887,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("parts", nargs="*", metavar="part")
     p = commands.add_parser("stop", help="off, now and at login")
     p.add_argument("parts", nargs="*", metavar="part")
+    commands.add_parser("retry", help="give the worker again what it set aside")
     p = commands.add_parser("run")
     p.add_argument("part", choices=PARTS)
     p.add_argument("--arch")
@@ -834,6 +907,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return restart(chosen(args.parts))
         if args.command == "stop":
             return stop(chosen(args.parts, menu=True))
+        if args.command == "retry":
+            return retry()
         return status(getattr(args, "json", False))
     except Problem as e:
         print(e, file=sys.stderr)

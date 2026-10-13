@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import contextlib
 import json
 import os
@@ -173,6 +174,9 @@ def opencode_plugin(router: str) -> str:
 
 OUTPUT_LIMIT = 8_000
 OUTBOX_LIMIT = 20 * 1024 * 1024
+# A queue whose oldest event has waited this long, with later ones queued behind it, is stuck: the
+# hooks since have tried to send it and the dashboard took none of it.
+STUCK_AFTER = 10 * 60
 
 
 class Skip(Exception):
@@ -1070,8 +1074,8 @@ def append_outbox(home: Path, events: List[Dict[str, Any]]) -> None:
             f.write(json.dumps(event) + "\n")
 
 
-def post_events(config: Dict[str, Any], events: List[Dict[str, Any]]) -> int:
-    """The dashboard's HTTP status for the batch, or 0 when it cannot be reached."""
+def post_events(config: Dict[str, Any], events: List[Dict[str, Any]]) -> Tuple[int, Dict[str, Any]]:
+    """The dashboard's HTTP status for the batch, or 0 when it cannot be reached, and its answer."""
     request = urllib.request.Request(
         f"{config['dashboard']}/api/v1/hooks",
         data=json.dumps({"events": events}).encode("utf-8"),
@@ -1080,11 +1084,15 @@ def post_events(config: Dict[str, Any], events: List[Dict[str, Any]]) -> int:
     )
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            return response.status
+            try:
+                answer = json.loads(response.read() or b"{}")
+            except ValueError:
+                answer = {}
+            return response.status, answer if isinstance(answer, dict) else {}
     except urllib.error.HTTPError as err:
-        return err.code
+        return err.code, {}
     except (urllib.error.URLError, OSError):
-        return 0
+        return 0, {}
 
 
 def flush(home: Path, config: Dict[str, Any], wait: bool = False) -> None:
@@ -1100,8 +1108,9 @@ def flush(home: Path, config: Dict[str, Any], wait: bool = False) -> None:
                 lines = outbox.read_text(encoding="utf-8").splitlines()[:200] if outbox.exists() else []
             if not lines:
                 return
-            status = post_events(config, [json.loads(line) for line in lines])
-            # Unreachable or failing: the events wait for the next hook.
+            status, answer = post_events(config, [json.loads(line) for line in lines])
+            # Unreachable or failing: the events wait for the next hook. A dashboard that stays this way
+            # is shown as stuck (`hook_backlog`).
             if status == 0 or status >= 500:
                 return
             with file_lock(lock):
@@ -1111,6 +1120,46 @@ def flush(home: Path, config: Dict[str, Any], wait: bool = False) -> None:
                 raise RuntimeError("the dashboard refused the hook token; it was revoked, or the person disabled. Run the install command again")
             if status != 200:
                 note(home, RuntimeError(f"the dashboard refused a batch of {len(lines)} events (HTTP {status}); they were dropped"))
+            # It takes what it can of a batch, one event at a time, and says what it could not.
+            refused, reduced = answer.get("refused") or 0, answer.get("reduced") or 0
+            if refused or reduced:
+                note(home, RuntimeError(f"the dashboard refused {refused} of {len(lines)} events and kept {reduced} by their identifiers only; its log says why"))
+
+
+def event_time(line: str) -> Optional[float]:
+    """When an outbox line's event happened, as seconds since the epoch; None if it does not say."""
+    try:
+        at = json.loads(line).get("at")
+        return float(calendar.timegm(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S"))) if isinstance(at, str) and at.endswith("Z") else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def hook_backlog(home: Path, now: Optional[float] = None) -> Dict[str, Any]:
+    """What waits to be sent and what last went wrong, for `connect.py status` and `pnpm service status`.
+
+    `stuck`: the oldest event has waited STUCK_AFTER with later ones queued behind it, so the hooks since
+    have tried to send it and the dashboard took none. `failing`: the forwarder's latest act, within a
+    day, was a problem it noted (hook.log written after the outbox), such as a refused token or events
+    the dashboard would not take.
+    """
+    now = time.time() if now is None else now
+    outbox, log = outbox_path(home), hook_dir(home) / "hook.log"
+    try:
+        lines = [line for line in outbox.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        lines = []
+    oldest = event_time(lines[0]) if lines else None
+    newest = event_time(lines[-1]) if lines else None
+    stuck = oldest is not None and newest is not None and now - oldest > STUCK_AFTER and newest - oldest > 60
+    try:
+        problem = log.read_text(encoding="utf-8").splitlines()[-1]
+        noted = log.stat().st_mtime
+    except (OSError, IndexError):
+        problem, noted = "", 0.0
+    written = outbox.stat().st_mtime if outbox.exists() else 0.0
+    failing = bool(problem) and noted > written and now - noted < 24 * 60 * 60
+    return {"waiting": len(lines), "oldest": oldest, "stuck": stuck, "problem": problem, "failing": failing}
 
 
 def spawn_flusher(home: Path, wait: bool = True) -> None:
@@ -1315,9 +1364,14 @@ def cmd_status(args: argparse.Namespace) -> int:
             "cursor": f"signed in as {agent.login.email}" if agent.login.email else "no sign-in found",
         }[agent.login.kind]
         line = f"{agent.label}: {'captured through its hooks' if hooked else 'points at the router' if pointed else 'not connected'}; {signed}"
-        problems = hook_dir(home) / "hook.log"
-        if hooked and problems.exists():
-            line += f"; last hook problem: {problems.read_text(encoding='utf-8').splitlines()[-1]}"
+        backlog = hook_backlog(home) if hooked else None
+        if backlog and backlog["stuck"]:
+            since = time.strftime("%b %d %H:%M", time.localtime(backlog["oldest"]))
+            line += f"; STUCK: {backlog['waiting']} events waiting since {since}, the dashboard is not taking them"
+        elif backlog and backlog["waiting"]:
+            line += f"; {backlog['waiting']} events waiting for the next hook to send them"
+        if backlog and backlog["problem"]:
+            line += f"; {'HOOKS FAILING' if backlog['failing'] else 'last hook problem'}: {backlog['problem']}"
         if agent.login.kind == "plan" and args.dashboard and args.token:
             try:
                 seen = status_of(args.dashboard, args.token, agent.login)

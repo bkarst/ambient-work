@@ -7,6 +7,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { hookEvent, hookToken, user, type Tx } from "@ambient/db";
 import { redactDeep } from "@ambient/worker/redact";
+import { storable } from "@ambient/worker/storable";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
@@ -59,31 +60,83 @@ const eventSchema = z.object({
   data: z.record(z.string(), z.unknown()).refine((d) => JSON.stringify(d).length <= MAX_EVENT_CHARS, "event too large"),
 });
 
-export const hookBatchSchema = z.object({ events: z.array(eventSchema).max(500) });
+/** A batch, its events checked one by one: one that is not an event is refused on its own (`ingestHookEvents`). */
+export const hookBatchSchema = z.object({ events: z.array(z.unknown()).max(500) });
 
-/** Identifiers in an event, kept when its text cannot be checked. Nothing a person or the agent wrote is among them. */
+/** Identifiers in an event, kept when its text cannot be checked or stored. Nothing a person or the agent wrote is among them. */
 const IDS = new Set(["requestId", "model", "promptId", "toolUseId", "tool", "agentId", "reason"]);
+
+/** An event's identifiers and numbers, and nothing else. */
+function idsOnly(data: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(data).filter(([k, v]) => (typeof v === "string" ? IDS.has(k) : v === null || typeof v !== "object")));
+}
 
 /** The event's data with secrets masked; if it cannot be checked, only its identifiers and numbers. */
 function masked(data: Record<string, unknown>): Record<string, unknown> {
   try {
     return redactDeep(data);
   } catch {
-    return Object.fromEntries(Object.entries(data).filter(([k, v]) => typeof v !== "string" || IDS.has(k)));
+    return idsOnly(data);
   }
 }
 
-/** Stores a batch for the worker. A retried event is stored once. */
-export async function ingestHookEvents(sender: HookSender, input: unknown): Promise<{ received: number; accepted: number }> {
+export interface HookIngest {
+  received: number;
+  /** Stored now; an event stored by an earlier try of the same batch is not counted again. */
+  accepted: number;
+  /** Not events this dashboard knows (a forwarder newer than it, say), and not stored. */
+  refused: number;
+  /** Stored with only their identifiers and numbers, as the rest would not store. */
+  reduced: number;
+}
+
+/**
+ * Stores a batch for the worker. A retried event is stored once.
+ *
+ * No event holds up the others. The forwarder sends a batch the dashboard fails on again, from the
+ * front of its queue, so one event that could never be stored would keep every later one out (it
+ * did, for a day, over a NUL in a tool's output). So an event that is not one is refused, one that
+ * will not store is kept with its identifiers and numbers only, and the batch fails, to be sent
+ * again, only when even those cannot be stored: the database's trouble, not the event's.
+ */
+export async function ingestHookEvents(sender: HookSender, input: unknown): Promise<HookIngest> {
   const { events } = hookBatchSchema.parse(input);
-  if (!events.length) return { received: 0, accepted: 0 };
   const latest = Date.now() + CLOCK_SKEW_MS;
-  const rows = events.map((e) => ({
-    orgId: sender.orgId, userId: sender.userId, harness: e.harness, externalSessionId: e.sessionId, kind: e.kind, eventId: e.id,
-    data: masked(e.data), at: new Date(Math.min(new Date(e.at).getTime(), latest)),
-  }));
-  const stored = await db.insert(hookEvent).values(rows).onConflictDoNothing({ target: [hookEvent.orgId, hookEvent.eventId] }).returning({ id: hookEvent.id });
-  return { received: events.length, accepted: stored.length };
+  const rows: (typeof hookEvent.$inferInsert)[] = [];
+  const refusals: string[] = [];
+  for (const raw of events) {
+    // Text Postgres cannot take is replaced first, so an identifier holding some cannot fail the batch either.
+    const parsed = eventSchema.safeParse(storable(raw));
+    if (!parsed.success) {
+      refusals.push(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+      continue;
+    }
+    const e = parsed.data;
+    rows.push({
+      orgId: sender.orgId, userId: sender.userId, harness: e.harness, externalSessionId: e.sessionId, kind: e.kind, eventId: e.id,
+      data: masked(e.data), at: new Date(Math.min(new Date(e.at).getTime(), latest)),
+    });
+  }
+  if (refusals.length) console.error(`[hooks] refused ${refusals.length} of ${events.length} events:`, refusals.slice(0, 3).join(" | "));
+  const result: HookIngest = { received: events.length, accepted: 0, refused: refusals.length, reduced: 0 };
+  if (!rows.length) return result;
+
+  const insert = (batch: typeof rows) =>
+    db.insert(hookEvent).values(batch).onConflictDoNothing({ target: [hookEvent.orgId, hookEvent.eventId] }).returning({ id: hookEvent.id });
+  try {
+    result.accepted = (await insert(rows)).length;
+  } catch {
+    for (const row of rows) {
+      try {
+        result.accepted += (await insert([row])).length;
+      } catch (err) {
+        result.accepted += (await insert([{ ...row, data: idsOnly(row.data) }])).length;
+        result.reduced++;
+        console.error(`[hooks] event ${row.eventId} would not store; kept its identifiers and numbers only:`, err instanceof Error ? err.message : err);
+      }
+    }
+  }
+  return result;
 }
 
 /** A person's hook tokens that still work, one per machine, for the Setup page. */

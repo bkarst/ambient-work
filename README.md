@@ -102,6 +102,7 @@ pnpm service status                # what runs, whether it answers, what is wait
 pnpm service logs worker -f        # follow a log; all of them are in ~/Library/Logs/ambient-work/
 pnpm service restart worker        # pick up a change to the worker or the proxy; the dashboard reloads on its own
 pnpm service stop                  # off, now and at login
+pnpm service retry                 # give the worker back what it set aside, once the cause is fixed
 ```
 
 It needs the setup above done once (`.env`, `pnpm install`, `uv sync`, the database), and Postgres
@@ -116,7 +117,9 @@ background items the first time, under System Settings, General, Login Items & E
 `start` also puts an icon in the menu bar, built on the spot from `deploy/menu-bar.swift` (it needs
 the Xcode Command Line Tools). Its menu opens the dashboard, shows each part's state from
 `pnpm service status --json`, and restarts the services or opens their logs. The icon turns into a
-warning while something is down. `pnpm service stop menu` removes just the icon, and
+warning, and a notification says what is wrong, while something is down or work stops reaching the
+dashboard: Claude Code hook events stuck on this machine, the forwarder failing, or anything the
+worker set aside after five failed tries. `pnpm service stop menu` removes just the icon, and
 `pnpm service start menu` brings it back.
 
 ## Run it as a service

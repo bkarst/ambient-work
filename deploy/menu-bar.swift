@@ -20,7 +20,7 @@ struct Status: Decodable {
 }
 
 /// The rows the menu shows, in the script's order, with the names people know them by.
-let titles = ["proxy": "Proxy", "worker": "Worker", "web": "Dashboard", "postgres": "Postgres", "redis": "Redis", "hooks": "Claude Code hooks"]
+let titles = ["proxy": "Proxy", "worker": "Worker", "web": "Dashboard", "postgres": "Postgres", "redis": "Redis", "set aside": "Set aside", "hooks": "Claude Code hooks"]
 /// The parts whose logs the Logs submenu opens.
 let logged = ["web", "worker", "proxy"]
 
@@ -32,6 +32,8 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var checked = false
     private var checking = false
     private var restarting = false
+    /// The rows in trouble at the last check, so each is told once, and again only after it recovers.
+    private var told = Set<String>()
 
     init(script: String) {
         self.script = script
@@ -65,6 +67,7 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.checked = true
                 self.status = decoded
                 self.draw()
+                self.tell()
             }
         }
     }
@@ -136,6 +139,22 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(logs)
         menu.addItem(.separator())
         add("Quit Menu Bar Item", action: #selector(quit))
+    }
+
+    /// A notification for each row newly in trouble. The triangle alone is easy to miss, and on
+    /// Oct 12, 2026 a day of work never reached the dashboard while nothing looked wrong.
+    private func tell() {
+        guard let status = status, status.on, !restarting else { return }
+        let red = status.rows.filter { $0.level == "red" }
+        let new = red.filter { !told.contains($0.name) }
+        told = Set(red.map { $0.name })
+        guard !new.isEmpty else { return }
+        let text = new.map { "\(titles[$0.name] ?? $0.name): \($0.state), \($0.detail)" }.joined(separator: "\n")
+        // The text goes in as an argument, so nothing in it can break the script.
+        let notify = Process()
+        notify.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        notify.arguments = ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Ambient Work needs attention\"", "-e", "end run", text]
+        try? notify.run()
     }
 
     @discardableResult

@@ -4,6 +4,7 @@
 """
 
 import base64
+import calendar
 import contextlib
 import io
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -42,6 +44,8 @@ class Dashboard(BaseHTTPRequestHandler):
     # The keys the router was asked to take.
     router_keys: list = []
     hooks_status = 200
+    # Added to the hook endpoint's answer: what it could not take of a batch.
+    hooks_answer: dict = {}
 
     def log_message(self, *args):
         pass
@@ -74,7 +78,7 @@ class Dashboard(BaseHTTPRequestHandler):
             if Dashboard.hooks_status != 200:
                 return self._send(Dashboard.hooks_status, {"error": "down"})
             Dashboard.batches.append(body["events"])
-            return self._send(200, {"received": len(body["events"]), "accepted": len(body["events"])})
+            return self._send(200, {"received": len(body["events"]), "accepted": len(body["events"]), "refused": 0, "reduced": 0, **Dashboard.hooks_answer})
         if self.headers.get("authorization") != f"Bearer {TOKEN}":
             return self._send(401, {"error": "The enrollment token is missing or wrong"})
         Dashboard.seen.append(body)
@@ -256,6 +260,10 @@ class ConnectTest(unittest.TestCase):
         self.assertEqual((self.home / ".codex" / "config.toml").read_text(), CODEX_BEFORE)
         self.assertEqual(self.hooks_only()[1].count("already connected through hooks"), 1)
         self.assertIn("Claude Code: captured through its hooks", self.run_cli("status")[1])
+        # Events the dashboard has stopped taking say so loudly.
+        stale = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 3600))
+        connect.outbox_path(self.home).write_text(json.dumps({"id": "e-1", "at": stale}) + "\n" + json.dumps({"id": "e-2", "at": connect.now_iso()}) + "\n")
+        self.assertIn("STUCK: 2 events waiting since", self.run_cli("status")[1])
 
     def test_switching_between_the_router_and_hooks_undoes_the_other(self):
         before = json.loads((self.home / ".claude" / "settings.json").read_text())
@@ -474,6 +482,56 @@ class ConnectTest(unittest.TestCase):
         self.assertIn("newer than any release", connect.opencode_version_note("1.19.0"))
         self.assertEqual(connect.opencode_version_note(""), "")
 
+class BacklogTest(unittest.TestCase):
+    """How the forwarder's queue is read for `status`: waiting for the next hook, stuck, or failing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        (self.home / ".ambient-work").mkdir()
+        self.now = float(calendar.timegm((2026, 10, 12, 18, 0, 0, 0, 0, 0)))
+
+    def queue(self, *minutes_ago: float) -> None:
+        at = lambda m: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(self.now - m * 60))  # noqa: E731
+        connect.outbox_path(self.home).write_text("".join(json.dumps({"id": f"e-{i}", "at": at(m)}) + "\n" for i, m in enumerate(minutes_ago)))
+
+    def problem(self, noted_minutes_ago: float, outbox_minutes_ago: float) -> None:
+        log = self.home / ".ambient-work" / "hook.log"
+        log.write_text("2026-10-12T17:00:00.000Z RuntimeError: the dashboard refused the hook token\n")
+        os.utime(log, (self.now - noted_minutes_ago * 60,) * 2)
+        os.utime(connect.outbox_path(self.home), (self.now - outbox_minutes_ago * 60,) * 2)
+
+    def test_nothing_waiting(self):
+        self.assertEqual(connect.hook_backlog(self.home, self.now), {"waiting": 0, "oldest": None, "stuck": False, "problem": "", "failing": False})
+
+    def test_events_no_hook_has_tried_to_send_since_are_waiting_not_stuck(self):
+        # The dashboard was down as a session's last hooks ran; the next hook sends them.
+        self.queue(90, 90, 89.5)
+        self.assertEqual({k: v for k, v in connect.hook_backlog(self.home, self.now).items() if k in ("waiting", "stuck")}, {"waiting": 3, "stuck": False})
+
+    def test_stuck_when_later_events_queue_behind_the_oldest(self):
+        # As on Oct 12, 2026: the dashboard failed on the oldest event, and every hook since queued behind it.
+        self.queue(90, 60, 1)
+        backlog = connect.hook_backlog(self.home, self.now)
+        self.assertEqual((backlog["waiting"], backlog["stuck"], backlog["oldest"]), (3, True, self.now - 90 * 60))
+        self.queue(9, 1)
+        self.assertFalse(connect.hook_backlog(self.home, self.now)["stuck"])
+
+    def test_failing_while_a_problem_is_the_latest_word(self):
+        self.queue()
+        self.problem(noted_minutes_ago=1, outbox_minutes_ago=2)
+        self.assertTrue(connect.hook_backlog(self.home, self.now)["failing"])
+        # A hook has queued or sent since: the problem is history, still shown.
+        self.problem(noted_minutes_ago=2, outbox_minutes_ago=1)
+        backlog = connect.hook_backlog(self.home, self.now)
+        self.assertFalse(backlog["failing"])
+        self.assertTrue(backlog["problem"].endswith("refused the hook token"))
+        # Nothing has run for a day: no longer called failing.
+        self.problem(noted_minutes_ago=25 * 60, outbox_minutes_ago=26 * 60)
+        self.assertFalse(connect.hook_backlog(self.home, self.now)["failing"])
+
+
 class ForwarderTest(unittest.TestCase):
     """The hook forwarder as Claude Code runs it, with payloads shaped as Claude Code 2.1.292 sends them."""
 
@@ -490,6 +548,7 @@ class ForwarderTest(unittest.TestCase):
     def setUp(self):
         Dashboard.batches = []
         Dashboard.hooks_status = 200
+        Dashboard.hooks_answer = {}
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name) / "home"
         (self.home / ".ambient-work").mkdir(parents=True)
@@ -619,6 +678,15 @@ class ForwarderTest(unittest.TestCase):
         self.assertEqual(Dashboard.batches, [])
         self.assertFalse((self.home / ".ambient-work" / "outbox.jsonl").read_text())
         self.assertIn("refused the hook token", (self.home / ".ambient-work" / "hook.log").read_text())
+
+    def test_notes_events_the_dashboard_could_not_take_whole(self):
+        # The dashboard takes what it can of a batch, one event at a time, and answers with the rest.
+        Dashboard.hooks_answer = {"refused": 1, "reduced": 1}
+        self.hook("UserPromptSubmit", prompt_id="p-1", prompt="first")
+        self.assertFalse((self.home / ".ambient-work" / "outbox.jsonl").read_text())
+        # The prompt and the two model requests the transcript holds.
+        self.assertIn("refused 1 of 3 events and kept 1 by their identifiers only", (self.home / ".ambient-work" / "hook.log").read_text())
+        self.assertTrue(connect.hook_backlog(self.home)["failing"])
 
     def test_leaves_a_routed_session_to_the_router(self):
         os.environ["ANTHROPIC_BASE_URL"] = "http://localhost:4000"

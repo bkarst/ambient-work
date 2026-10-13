@@ -4,7 +4,7 @@ import { createDb, org } from "@ambient/db";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";
-import { processHookEvents } from "./hooks";
+import { processHookEvents, type DroppedHookEvents } from "./hooks";
 import { collectDatabase, collectQueue, metrics, serveMetrics } from "./metrics";
 import { payloadStorage } from "./payload-vault";
 import { Prices } from "./pricing";
@@ -33,8 +33,13 @@ if (!drain) {
   if (model) every(15_000, "summarizer", () => sweepSummaries(db, model));
 
   // Sessions the router never sees (remote control), as their hook events come in through the dashboard.
+  // A session given up on is noted beside the call records set aside, on a connection of its own:
+  // the consumer's is held by a blocking read.
   const prices = new Prices(config.priceMapUrl);
-  every(2000, "hooks", () => processHookEvents(db, { prices, model }));
+  const notes = redis.duplicate();
+  stops.push(() => notes.disconnect());
+  const setAside = (note: DroppedHookEvents) => notes.xadd(`${config.stream}:dead`, "*", "hooks", JSON.stringify({ ...note, at: new Date().toISOString() }));
+  every(2000, "hooks", () => processHookEvents(db, { prices, model, setAside }));
 
   // Every step of retention deletes what is already past its date, so several workers doing it at once is harmless.
   every(60 * 60_000, "retention", async () => {

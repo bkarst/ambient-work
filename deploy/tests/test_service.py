@@ -86,6 +86,39 @@ class RedisProtocolTest(unittest.TestCase):
         with mock.patch.object(service, "redis", return_value=[[other, group], 11, 4]):
             self.assertEqual(service.waiting({}), (5, 4))
 
+    def test_set_aside_counts_both_kinds_and_dates_the_latest(self) -> None:
+        with mock.patch.object(service, "redis", return_value=[2, [["1791329021036-0", ["data", "{}"]]]]):
+            self.assertEqual(service.set_aside({}), (2, 1791329021.036))
+        with mock.patch.object(service, "redis", return_value=[0, []]):
+            self.assertEqual(service.set_aside({}), (0, None))
+
+    def test_retry_gives_records_back_and_clears_notes_of_dropped_events(self) -> None:
+        note = json.dumps({"orgId": "o", "harness": "claude_code", "sessionId": "s-9", "events": 40, "error": "boom", "at": "2026-10-13T10:00:00Z"})
+        dead = [["1-0", ["data", '{"call_id":"a"}']], ["2-0", ["hooks", note]], ["3-0", ["data", '{"call_id":"b"}']]]
+        sent = []
+
+        def fake(env, *commands):
+            sent.extend(commands)
+            first = commands[0][0]
+            if first == "XRANGE":
+                return [dead]
+            if first == "XADD":
+                return ["9-0", service.RedisError("OOM")]
+            return [1]
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(service, "redis", side_effect=fake), mock.patch.object(service, "dotenv", return_value={}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = service.retry()
+        self.assertEqual(sent[1:], [
+            ["XADD", "ambient:calls", "*", "data", '{"call_id":"a"}'], ["XADD", "ambient:calls", "*", "data", '{"call_id":"b"}'],
+            # The record that could not be put back stays where it was; the note is cleared.
+            ["XDEL", "ambient:calls:dead", "1-0", "2-0"],
+        ])
+        self.assertEqual(code, 1)
+        self.assertIn("Gave 1 call record back to the worker", out.getvalue())
+        self.assertIn("dropped 40 hook events of session s-9 (claude_code)", out.getvalue())
+        self.assertIn("1 could not be put back", err.getvalue())
+
     def test_waiting_without_the_group_counts_the_stream(self) -> None:
         # XINFO GROUPS on a stream that does not exist yet is an error reply.
         with mock.patch.object(service, "redis", return_value=[service.RedisError("ERR no such key"), 7, 0]):
@@ -184,6 +217,22 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(shown["healthy"], True)
         self.assertEqual(shown["on"], True)
         self.assertEqual(shown["rows"], rows)
+
+    def test_events_stuck_or_set_aside_are_trouble(self) -> None:
+        # As on Oct 12, 2026: everything answered, and no Claude Code work reached the dashboard for a day.
+        green = [self.row(name, "green") for name in service.PARTS + ("postgres", "redis")]
+        stuck = service.hooks_row({"waiting": 3256, "oldest": 1791823478.0, "stuck": True, "problem": "", "failing": False})
+        self.assertEqual((stuck["state"], stuck["level"]), ("3256 stuck", "red"))
+        self.assertEqual(self.status(green + [stuck])[1]["healthy"], False)
+        failing = service.hooks_row({"waiting": 0, "oldest": None, "stuck": False, "problem": "RuntimeError: the dashboard refused the hook token", "failing": True})
+        self.assertEqual((failing["state"], failing["level"], failing["detail"]), ("failing", "red", "RuntimeError: the dashboard refused the hook token"))
+        self.assertEqual(self.status(green + [failing])[1]["healthy"], False)
+        aside = service.set_aside_row(21, 1791328561.23)
+        self.assertEqual((aside["state"], aside["level"]), ("21 items", "red"))
+        self.assertIn("pnpm service retry", aside["note"])
+        self.assertEqual(self.status(green + [aside])[1]["healthy"], False)
+        waiting = service.hooks_row({"waiting": 3, "oldest": 1791823478.0, "stuck": False, "problem": "", "failing": False})
+        self.assertEqual(self.status(green + [waiting])[1]["healthy"], True)
 
     def test_a_part_still_starting_is_trouble(self) -> None:
         rows = [self.row(name, "yellow" if name == "worker" else "green") for name in service.PARTS + ("postgres", "redis")]

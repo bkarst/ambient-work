@@ -26,7 +26,7 @@ import { newTurnPrompt } from "./turns";
  * lets the others fired around it come in, so a session's events are handled in the order they fired.
  */
 const SETTLE_MS = 2000;
-/** A session whose events fail this many times is given up on: its events are dropped and counted. */
+/** A session whose events fail this many times is given up on: its events are dropped, and a note of it set aside (`HookDeps.setAside`). */
 const MAX_ATTEMPTS = 5;
 const PROVIDER: Partial<Record<Harness, string>> = { claude_code: "anthropic", codex: "openai" };
 
@@ -37,6 +37,21 @@ export interface HookDeps {
   model?: ModelConfig | null;
   now?: Date;
   settleMs?: number;
+  /**
+   * Told of a session whose events were given up on, so that the loss is seen and not only counted.
+   * The worker parks a note of it beside the call records it set aside (main.ts), where `pnpm service
+   * status` and the dead-letter alert find both.
+   */
+  setAside?: (note: DroppedHookEvents) => Promise<unknown>;
+}
+
+/** What is noted of a session's events given up on: who and how many, never what they said. */
+export interface DroppedHookEvents {
+  orgId: string;
+  harness: Harness;
+  sessionId: string;
+  events: number;
+  error: string;
 }
 
 export interface HookResult {
@@ -90,18 +105,27 @@ export async function processHookEvents(db: Db, deps: HookDeps = {}): Promise<Ho
       events += await db.transaction((tx) => processSession(tx, key, cutoff, prices, hint));
     } catch (err) {
       console.error(`[hooks] session ${key.sessionId} failed:`, err instanceof Error ? err.message : err);
-      await giveUpAfterRetries(db, key, cutoff);
+      await giveUpAfterRetries(db, key, cutoff, reason(err), deps);
     }
   }
   return { sessions: keys.length, events };
 }
 
+/** Why something failed, without what it was doing: a failed query's message lists its parameters, a prompt among them. */
+function reason(err: unknown): string {
+  const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
+}
+
 /** Counts a failed attempt on the session's waiting events, and drops them once they have failed too often. */
-async function giveUpAfterRetries(db: Db, key: SessionKey, cutoff: Date): Promise<void> {
+async function giveUpAfterRetries(db: Db, key: SessionKey, cutoff: Date, error: string, deps: HookDeps): Promise<void> {
   const where = and(...sameSession(key), lte(hookEvent.receivedAt, cutoff));
   await db.update(hookEvent).set({ attempts: sql`${hookEvent.attempts} + 1` }).where(where);
   const dropped = await db.delete(hookEvent).where(and(where, gte(hookEvent.attempts, MAX_ATTEMPTS))).returning({ id: hookEvent.id });
-  if (dropped.length) metrics.hookEvents.inc(dropped.length, { result: "dead" });
+  if (!dropped.length) return;
+  metrics.hookEvents.inc(dropped.length, { result: "dead" });
+  console.error(`[hooks] gave up on ${dropped.length} events of session ${key.sessionId} after ${MAX_ATTEMPTS} tries:`, error);
+  await deps.setAside?.({ ...key, events: dropped.length, error });
 }
 
 /** Whether the session's next prompt continues its current task, as the model judges it. */

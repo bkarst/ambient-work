@@ -411,3 +411,20 @@ describe("Codex turn ids", () => {
     expect(new Set(turns.map((x) => x.externalTurnId)).size).toBe(2);
   });
 });
+
+describe("text Postgres refuses", () => {
+  // A NUL, or half of an emoji cut off with a long output, failed every delivery of the call carrying
+  // it, and Codex resends the conversation, so every later call in its session too.
+  const where = { litellmUserId: "user-lee", litellmTeamId: "team-payments", cwd: "/Users/lee/src/payments-api" };
+  it.each([
+    ["Claude Code", () => new ClaudeCodeSim({ ...where, sessionId: "5f0c2a9e-1111-4c0a-9d6e-0000000000b1" })],
+    ["Codex", () => new CodexSim({ ...where, sessionId: "01a10f74-7777-7000-8000-0000000000b1" })],
+  ] as const)("is replaced, and the session goes on (%s)", async (_, sim) => {
+    const s = sim();
+    s.prompt("Why won't hero.jpg open? It starts \uFFFD\u0000\u0010JFIF and ends \ud83d").agent("It is cut short.")
+      .prompt("Thanks, fetch it again.").agent("Fetched.");
+    await replay(db, s.records);
+    const turns = await db.select().from(turn).orderBy(asc(turn.sequence));
+    expect(turns.map((x) => x.promptText)).toEqual(["Why won't hero.jpg open? It starts \uFFFD\uFFFD\u0010JFIF and ends \uFFFD", "Thanks, fetch it again."]);
+  });
+});

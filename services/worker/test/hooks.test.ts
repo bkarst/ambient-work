@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { call, hookEvent, org, session, signal, task, team, turn, user, type Db } from "@ambient/db";
 import { asc, eq, isNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { processHookEvents } from "../src/hooks";
+import { processHookEvents, type DroppedHookEvents } from "../src/hooks";
 import { Prices } from "../src/pricing";
 import { useDatabase } from "./db";
 
@@ -156,6 +156,22 @@ describe("a Claude Code session captured through its hooks", () => {
     await run();
     expect(await totals()).toMatchObject({ calls: 0, turns: 0, tasks: 0 });
     expect(await db.$count(hookEvent)).toBe(0);
+  });
+
+  it("gives up on a session that keeps failing, and sets aside a note of it that holds nothing it said", async () => {
+    const who = await dana();
+    await send(db, who, CAPTURE);
+    // Stands in for whatever fails a session next.
+    await db.execute(sql`alter table turn add constraint refuses_turns check (false) not valid`);
+    const notes: DroppedHookEvents[] = [];
+    try {
+      for (let i = 0; i < 5; i++) await processHookEvents(db, { prices, now: new Date(Date.now() + 5000), settleMs: 0, setAside: async (n) => notes.push(n) });
+    } finally {
+      await db.execute(sql`alter table turn drop constraint refuses_turns`);
+    }
+    expect(await db.$count(hookEvent)).toBe(0);
+    expect(notes).toEqual([{ orgId: who.orgId, harness: "claude_code", sessionId: SESSION, events: CAPTURE.length, error: 'new row for relation "turn" violates check constraint "refuses_turns"' }]);
+    expect(JSON.stringify(notes)).not.toContain("python3");
   });
 
   it("leaves a session the router captures to the router", async () => {

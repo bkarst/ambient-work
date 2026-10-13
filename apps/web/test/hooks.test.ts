@@ -103,8 +103,8 @@ describe("hook events", () => {
     const { hookToken: token } = await install("dana@acme.test");
     const sender = (await hookSender(withToken(token!)))!;
     const batch = { events: [event("e-1", { promptId: "p-1", prompt: `Push it. My token is ${PLANTED}`, cwd: "/Users/dana/src/payments-api", repo: "acme/payments-api" })] };
-    expect(await ingestHookEvents(sender, batch)).toEqual({ received: 1, accepted: 1 });
-    expect(await ingestHookEvents(sender, batch)).toEqual({ received: 1, accepted: 0 });
+    expect(await ingestHookEvents(sender, batch)).toEqual({ received: 1, accepted: 1, refused: 0, reduced: 0 });
+    expect(await ingestHookEvents(sender, batch)).toEqual({ received: 1, accepted: 0, refused: 0, reduced: 0 });
 
     const [stored] = await db.select().from(hookEvent);
     expect(stored).toMatchObject({ userId: sender.userId, orgId: sender.orgId, harness: "claude_code", externalSessionId: "s-rc-1", kind: "prompt" });
@@ -113,14 +113,63 @@ describe("hook events", () => {
     expect(stored.data.repo).toBe("acme/payments-api");
   });
 
-  it("take a clock running far ahead as now, and refuse what is not an event", async () => {
+  it("take a clock running far ahead as now", async () => {
     const { hookToken: token } = await install("dana@acme.test");
     const sender = (await hookSender(withToken(token!)))!;
     await ingestHookEvents(sender, { events: [event("e-2", { prompt: "hi" }, new Date(Date.now() + 86_400_000).toISOString())] });
     const [stored] = await db.select().from(hookEvent);
     expect(stored.at.getTime()).toBeLessThan(Date.now() + 6 * 60_000);
-    await expect(ingestHookEvents(sender, { events: [{ ...event("e-3", {}), kind: "secret_dump" }] })).rejects.toThrow(ZodError);
-    await expect(ingestHookEvents(sender, { events: [{ ...event("e-4", {}), harness: "codex" }] })).rejects.toThrow(ZodError);
+  });
+
+  // The forwarder sends a batch the dashboard fails on again, from the front of its queue: one event
+  // that could never be stored held up every event behind it for a day. None may hold up the rest.
+  describe("that cannot be taken as they are hold up nothing", () => {
+    const tool = (id: string, data: Record<string, unknown>) => ({ ...event(id, data), kind: "tool" as const });
+    const stored = async () => Object.fromEntries((await db.select().from(hookEvent)).map((e) => [e.eventId, e.data]));
+
+    it("refuse what is not an event, alone, and store the rest", async () => {
+      const { hookToken: token } = await install("dana@acme.test");
+      const sender = (await hookSender(withToken(token!)))!;
+      const batch = { events: [{ ...event("e-3", {}), kind: "secret_dump" }, { ...event("e-4", {}), harness: "codex" }, "nonsense", event("e-5", { prompt: "next" })] };
+      expect(await ingestHookEvents(sender, batch)).toEqual({ received: 4, accepted: 1, refused: 3, reduced: 0 });
+      expect(Object.keys(await stored())).toEqual(["e-5"]);
+      await expect(ingestHookEvents(sender, { events: "nonsense" })).rejects.toThrow(ZodError);
+    });
+
+    it("are stored when a tool printed a binary file or cut an emoji in two, which Postgres would refuse", async () => {
+      const { hookToken: token } = await install("dana@acme.test");
+      const sender = (await hookSender(withToken(token!)))!;
+      const output = "site/images/hero.jpg:1\n\uFFFD\uFFFD\u0000\u0010JFIF\u0000\u0001 and then \ud83d";
+      const batch = { events: [tool("e-6\u0000", { tool: "Bash", output, ["k\u0000"]: ["a\u0000b"] }), event("e-7", { prompt: "next" })] };
+      expect(await ingestHookEvents(sender, batch)).toEqual({ received: 2, accepted: 2, refused: 0, reduced: 0 });
+      expect((await stored())["e-6\uFFFD"]).toEqual({ tool: "Bash", output: "site/images/hero.jpg:1\n\uFFFD\uFFFD\uFFFD\u0010JFIF\uFFFD\u0001 and then \uFFFD", ["k\uFFFD"]: ["a\uFFFDb"] });
+    });
+
+    it("keep one that will not store by its identifiers and numbers, and store the rest whole", async () => {
+      const { hookToken: token } = await install("dana@acme.test");
+      const sender = (await hookSender(withToken(token!)))!;
+      // Stands in for whatever Postgres refuses next; today it takes everything storable() lets through.
+      await db.execute(sql`alter table hook_event add constraint refuses_poison check (data->>'output' is distinct from 'poison')`);
+      try {
+        const batch = { events: [tool("e-8", { toolUseId: "tu-1", tool: "Bash", input: { command: "cat x" }, output: "poison", exitCode: 1 }), event("e-9", { prompt: "next" })] };
+        expect(await ingestHookEvents(sender, batch)).toEqual({ received: 2, accepted: 2, refused: 0, reduced: 1 });
+        expect(await stored()).toEqual({ "e-8": { toolUseId: "tu-1", tool: "Bash", exitCode: 1 }, "e-9": { prompt: "next" } });
+      } finally {
+        await db.execute(sql`alter table hook_event drop constraint refuses_poison`);
+      }
+    });
+
+    it("fail the batch, to be sent again, only when the database takes nothing at all", async () => {
+      const { hookToken: token } = await install("dana@acme.test");
+      const sender = (await hookSender(withToken(token!)))!;
+      await db.execute(sql`alter table hook_event add constraint takes_nothing check (event_id is null)`);
+      try {
+        await expect(ingestHookEvents(sender, { events: [event("e-10", { prompt: "one" }), event("e-11", { prompt: "two" })] })).rejects.toThrow();
+      } finally {
+        await db.execute(sql`alter table hook_event drop constraint takes_nothing`);
+      }
+      expect(await stored()).toEqual({});
+    });
   });
 
   it("come from Cursor on a machine with no provider account, under the person its token names", async () => {
@@ -130,7 +179,7 @@ describe("hook events", () => {
     const sender = (await hookSender(withToken(done.hookToken!)))!;
     const [noor] = await db.select().from(user).where(eq(user.email, "noor@acme.test"));
     expect(sender.userId).toBe(noor.id);
-    expect(await ingestHookEvents(sender, { events: [{ ...event("e-5", { promptId: "g-1", prompt: "Fix the flaky test" }), harness: "cursor", sessionId: "c-1" }] })).toEqual({ received: 1, accepted: 1 });
+    expect(await ingestHookEvents(sender, { events: [{ ...event("e-5", { promptId: "g-1", prompt: "Fix the flaky test" }), harness: "cursor", sessionId: "c-1" }] })).toEqual({ received: 1, accepted: 1, refused: 0, reduced: 0 });
     expect(await db.select({ harness: hookEvent.harness, sessionId: hookEvent.externalSessionId, userId: hookEvent.userId }).from(hookEvent)).toEqual([{ harness: "cursor", sessionId: "c-1", userId: noor.id }]);
   });
 });

@@ -29,6 +29,7 @@ import { redact, redactDeep } from "./redact";
 import { sameTaskHint, type SameTaskHint } from "./same-task";
 import { assignTask } from "./segmentation";
 import { extractSignals, type Extraction } from "./signals";
+import { storable } from "./storable";
 import { notifyTask, refreshStatus, rollupTask } from "./tasks";
 import { responseText, type Transcript } from "./transcript";
 import { advance, newTurnPrompt, type Advance } from "./turns";
@@ -374,7 +375,11 @@ async function saveSession(c: CallContext, position: Position | undefined): Prom
     .where(eq(session.id, s.id));
 }
 
-export async function processCall(db: Db, record: CallRecord, payload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
+export async function processCall(db: Db, rawRecord: CallRecord, rawPayload: Payload | null, deps: ProcessDeps = {}): Promise<ProcessResult> {
+  // Text Postgres cannot take (storable.ts) is replaced before anything reads it, or the call would
+  // fail on every delivery, and, for a harness that resends the conversation, so would every later one.
+  const record = storable(rawRecord);
+  const payload = rawPayload && storable(rawPayload);
   const overhead = overheadKind(record, deps.systemUserId ?? DEFAULT_SYSTEM_USER_ID);
   // Parsing the bodies needs nothing from the database, so it happens before the lock is taken. The
   // harness is known from the record alone, so a call whose body never arrived still names its account.
