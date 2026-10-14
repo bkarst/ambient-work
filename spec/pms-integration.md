@@ -2,7 +2,7 @@
 
 Oct 14, 2026 · research notes, nothing built
 
-Ambiently will link its tasks to the work items teams already track in Jira and monday.com. This document sets out the rule that keeps the two kinds of task apart and the one integration shape both tools fit into. For each tool it then answers the same questions: what can be created and edited, what Ambiently would write there, and how to connect. People are not linked to their Jira or monday.com accounts. Ambiently already knows whose every token task is, so neither tool is asked who spent what, and both connect on the customer's own credentials with nothing hosted by Ambiently (decided Oct 14, 2026; see People are not linked). Each repository can be tied to the Jira projects or monday.com boards its work is tracked in, which narrows what its tasks can be linked to. People signed in to Ambiently's dashboard can correct any link the automatic step made, and their corrections stick. The document ends with how all of this is tested and what still has to be tried on a real site.
+Ambiently will link its tasks to the work items teams already track in Jira and monday.com. This document sets out the rule that keeps the two kinds of task apart and the one integration shape both tools fit into. For each tool it then answers the same questions: what can be created and edited, what Ambiently would write there, and how to connect. People are not linked to their Jira or monday.com accounts. Ambiently already knows whose every token task is, so neither tool is asked who spent what, and both connect on the customer's own credentials with nothing hosted by Ambiently (decided Oct 14, 2026; see People are not linked). Each repository can be tied to the Jira projects or monday.com boards its work is tracked in, which narrows what its tasks can be linked to. People signed in to Ambiently's dashboard can correct any link the automatic step made, and their corrections stick. The document ends with how it is run, operated, verified and tested, and the decisions still open.
 
 Sources: Atlassian's documentation and its OpenAPI description of the Jira Cloud REST API (`swagger-v3.v3.json`), and monday.com's documentation and its published GraphQL schema for API version `2026-10` (`https://api.monday.com/v2/get_schema`), all read Oct 14, 2026. No call has been made against a live Jira site or monday.com account yet.
 
@@ -272,18 +272,137 @@ People sign in to Ambiently's dashboard (spec: Sign-in and onboarding) and corre
 
 **Learning from corrections.** Each correction keeps the evidence that made the link, so it can become a case in the labeled evaluation set, which already grows from user corrections (spec: Testing strategy). The share of automatic links removed within 30 days is tracked per org and tool, as the live measure of their precision. Proposal: under 2%, in line with the 98% bar under Testing strategy below.
 
+## Receiving changes and text from the tools
+
+Webhook deliveries and polled changes go through one path, built the way hook events are (`apps/web/src/lib/hooks.ts`, `services/worker/src/hooks.ts`):
+
+1. **Receive.** A dashboard route, `POST /api/v1/integrations/{connection}`, checks each delivery: Jira's `X-Hub-Signature`, or the secret in monday.com's URL. It answers monday.com's `challenge`, drops a delivery ID it has already seen, and keeps only the fields Ambiently uses. It masks them, stores the event in `pms_event`, and answers at once. It never calls the tool or waits on the worker while the sender waits.
+2. **Mask.** Text from a tool is treated like text from a harness. Issue and item titles, status labels and assignee names pass through the shared redaction rules (`packages/redaction/rules.json`, through the worker's `redact.ts`) and then `storable()`, which replaces NUL and lone surrogates. Descriptions, comments and pull request bodies are read for references and never stored. Titles are cut at 500 characters (proposal).
+3. **Process.** The worker handles events in order of arrival, each on its own, so one that fails does not hold up the rest. An event that fails five times is dropped, and a note of it with no content is set aside on the call stream's `:dead` list, where `pnpm service status` shows it, as for hook events. Nothing is lost for good: the nightly check (Verification strategy) rereads every linked work item from the tool.
+4. **Poll.** Polling writes through the same masking into the same table. The only difference the worker sees is a mark saying no webhook delivered the change, which is how missed webhooks are counted.
+5. **Delete.** Handled events are deleted, and retention clears any left over. Events hold the tools' text, so they are payload class, like hook events (`retention.ts`). Titles and names on the reference copies are metadata class, and go with their connection.
+
+**The product's own model calls.** Step 3 of How an association gets made asks the summarizer model which open work items' titles are close to a token task's. Those calls go through `model.ts` like every product call: under the system key, tagged `ambient-work:overhead` and `ambient-work:associate`, so the engine records them as overhead and never as work. Without a model, or with the org paused, step 3 is skipped; references and manual links still work.
+
+**The kill switch** stops all of it. No tool is called, deliveries are answered and dropped, and the association step does not run. Once it is turned off, polling catches up.
+
+## Connection lifecycle
+
+**Connecting** is for org admins, in Settings → Integrations:
+
+1. The admin enters the site or account and the credential: a Jira service account's client ID and secret, or a monday.com service user's or member's token.
+2. Ambiently tests it at once (Jira: `GET /rest/api/3/myself` and the project list; monday.com: `me` and the board list) and says plainly what failed.
+3. The admin picks the projects or boards to connect, and for each monday.com board its status, assignee and link columns.
+4. Ambiently sets up the webhooks. For Jira it shows a URL and a secret it generated, to paste into a Jira admin webhook. For monday.com it creates each board's webhooks itself. Until the first delivery arrives, the connection shows "waiting for Jira's webhook" and polling covers the gap.
+5. Ambiently proposes ties by name, and runs the association step over the org's token tasks from the last 30 days, so recent work gets its links (proposal). That backfill writes links into the tool like any other link, within the budget.
+
+**Credentials** are sealed with the org's key, bound to the connection's ID. That key is the per-org key in `org.payload_key`, wrapped by the deployment's master key (`seal` in `payload-crypto.ts`). A credential is never shown again, logged, or returned by any query. Webhook secrets are generated by Ambiently and sealed the same way.
+
+**Rotating.** An admin enters a new credential, and Ambiently tests it before it replaces the old one. A new webhook secret is accepted alongside the old one for 24 hours (proposal), then the old one stops working.
+
+**When a credential stops working** (revoked, expired, or its permissions taken away), the first 401 or 403 puts the connection in `credential_failed`. Syncing stops, with no retry storm; `pnpm service status` turns red, and org admins see it in the dashboard. Links stay as they are. Once a working credential is entered, polling catches up from where it stopped.
+
+**When a project or board goes away** (deleted, archived, or out of the credential's reach), it is marked unreachable. Its work items are shown as stale, with their links and ties kept until an admin removes them.
+
+**Disconnecting** is for org admins, for a whole connection or one project or board:
+
+- Syncing stops. Ambiently deletes the webhooks it created, and tells the admin to delete Jira's admin webhook.
+- The admin chooses whether to remove what Ambiently wrote in the tool: Jira's remote links (deleted by `globalId`), and monday.com's link and numbers column values. Removing is the default.
+- The credential, reference copies, ties and associations of that connection are deleted, and each removed association is recorded in its token task's activity log.
+- Token tasks are untouched.
+
+Reconnecting later starts fresh, with a new backfill. Deleting an org disconnects everything.
+
+## Dashboard
+
+All reads go through `lib/queries.ts` and `lib/settings-queries.ts`, and all writes through `lib/mutations.ts` and `lib/settings-mutations.ts`, scoped to what the viewer may see or administer.
+
+| Screen | Who | What it shows and does |
+| --- | --- | --- |
+| Settings → Integrations (new, `settings/integrations`) | Org admins | Each connection with its state (connected, waiting for its first webhook, credential failing, paused, out of today's calls), when it last heard from the tool, and monday.com's calls left today. Connect, rotate and disconnect. While a connection is failing, a banner on every page tells org admins |
+| A team's page (`settings/teams/[prefix]`) | Team admins, org admins | Each repository's ties with their source (learned, name, picked, set by hand) and proposals waiting. Tie and untie |
+| Task panel, Links | Anyone who can see the task; correcting needs the right to edit it | Linked work items with how and why each was linked, suggestions, and the corrections under Correcting associations |
+| Work item page (new, `work-items/[id]`), where the tool's link leads | Anyone who can see at least one of its token tasks | The reference, title and status (the tool's own label), a link into the tool, and the totals. Its token tasks, each with owner, cost and how it was linked. Its history. A private token task counts in the totals but is listed only to those who may see it |
+| Team review list | Team admins | Automatic links from the last 7 days, newest first, each correctable in one click |
+| Board cards | Anyone who can see the board | A chip with the linked work item's reference (`PAY-142`), opening its page |
+
+## Operations
+
+**Metrics,** on the worker's existing Prometheus endpoint. The `tool` label is `jira`, `monday` or `github`:
+
+| Metric | Type | Counts |
+| --- | --- | --- |
+| `ambient_pms_requests_total` | Counter | Calls to a tool's API, by `tool` and `outcome` (`ok`, `rate_limited`, `auth_failed`, `error`) |
+| `ambient_pms_budget_remaining` | Gauge | What the tool says is left: monday.com's calls today, Jira's points where its headers report them, GitHub's requests this hour |
+| `ambient_pms_events_total` | Counter | Deliveries and polled changes, by `tool` and `outcome` (`stored`, `refused`, `duplicate`, `handled`, `set_aside`, `missed_by_webhook`) |
+| `ambient_pms_oldest_event_seconds` | Gauge | Age of the oldest tool event not yet handled |
+| `ambient_pms_connections` | Gauge | Connections by `tool` and `state` |
+| `ambient_associations_total` | Counter | Links and suggestions by `tool`, `method` and `outcome` (`linked`, `suggested`, `accepted`, `dismissed`, `removed`) |
+| `ambient_pms_link_writes_total` | Counter | Writes of Ambiently's link into a tool, by `tool` and `outcome` |
+| `ambient_pms_drift_total` | Counter | Differences the nightly check found and repaired, by `tool` and `kind` (`link`, `copy`, `orphan`) |
+
+**Alerts,** in `deploy/prometheus/alerts.yml`:
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `AmbientPmsCredentialFailing` | A connection has been in `credential_failed` for 10 minutes | Critical |
+| `AmbientPmsWebhooksSilent` | Polling has found changes that no webhook delivered, for an hour | Warning |
+| `AmbientPmsEventsWaiting` | The oldest tool event has waited more than 15 minutes | Warning |
+| `AmbientPmsEventsSetAside` | Any tool event was set aside | Warning |
+| `AmbientPmsBudgetLow` | Less than 20% of a tool's budget is left | Warning |
+| `AmbientPmsDrift` | The nightly check repaired anything | Warning |
+
+**`pnpm service status`** gains a row for each tool, read from the worker's metrics. It turns red when a connection's credential fails, an event is set aside, webhooks have gone silent while polling still finds changes, or the day's budget is spent. As with the other red rows, the menu bar icon turns into a warning and posts a notification. `pnpm service retry` cannot give a dropped tool event back, and says so; the nightly check rereads its work item.
+
 ## Data model sketch (proposal)
 
 | Entity | Key fields | Notes |
 | --- | --- | --- |
-| `pms_connection` | org, tool (`jira`, `monday`), tenant ID (cloud ID or account ID), site URL or slug, credential reference, webhook secret, pinned API version, connected by, status | One per connected Jira site or monday.com account |
-| `pms_container` | org, connection, external ID, key or name, status field, assignee field, link field | A Jira project or a monday.com board. The three field IDs matter only for monday.com boards |
+| `pms_connection` | org, tool (`jira`, `monday`), tenant ID (cloud ID or account ID), site URL or slug, sealed credential, sealed webhook secrets (the current one and, during a rotation, the previous one), pinned API version, state (`waiting_for_webhook`, `connected`, `credential_failed`, `paused`), last change received at, polling cursor, connected by | One per connected Jira site or monday.com account. Credentials and secrets are sealed with the org's key |
+| `pms_container` | org, connection, external ID, key or name, status field, assignee field, link field, state (`ok`, `unreachable`) | A Jira project or a monday.com board. The three field IDs matter only for monday.com boards |
+| `pms_event` | org, connection, delivery ID, kind, masked fields, delivered or polled, received at, attempts | A change waiting for the worker; deleted once handled. Payload class for retention, like `hook_event` |
 | `project_container` | org, repository (references `team_repo`, so it follows the rename from a bare name to the full one), container, source (`inferred`, `name`, `picked`, `admin`), created by, created at | A tie. Unique per repository and container. Read only by the association step |
-| `work_item` | org, connection, container, external ID, reference (`PAY-142` or the item ID), URL, title, status category (`todo`, `in_progress`, `done`, `open`), status label, assignee names, updated at, deleted at | A reference copy, kept current by webhooks. Metadata class for retention; removed with its connection |
+| `work_item` | org, connection, container, external ID, reference (`PAY-142` or the item ID), URL, title, status category (`todo`, `in_progress`, `done`, `open`), status label, assignee names, updated at, deleted at, what Ambiently last wrote there and when, last checked at | A reference copy, kept current by webhooks and checked nightly. Metadata class for retention; removed with its connection |
 | `task_work_item` | org, task, work item, state (`linked`, `suggested`, `dismissed`, `removed`), method (branch, commit, PR, prompt, suggestion, manual), evidence (the reference and where it was found, or the suggestion's score), confidence, linked by, created at, removed or dismissed by and at, reason | The association. Many token tasks per work item. A removed or dismissed row stays, and is what stops the step from making it again |
 | `link_block` | org, repository, branch, work item, created by, created at | Stops automatic links from a branch to a work item, for every later token task |
 
 Cost per work item is the sum over its linked token tasks, computed from `task` rows, the same way card totals are summed from `call` rows. Ambiently also needs a page per work item for the link to point at: its token tasks, their owners, and the totals.
+
+## Verification strategy
+
+Verification runs in three stages: before building, while building, and in production.
+
+### 1. Before building: check every claim the design rests on
+
+Nothing in this document has been tried against a live Jira site or monday.com account. A capture session on the sandboxes (Testing strategy, Sandboxes and credentials) checks each claim below. Its responses become the first fixtures, and its results settle which branch of the design is built. A claim that does not hold is corrected in this document before any adapter is written.
+
+| Claim or question | How it is checked | If it holds | If not | Blocks |
+| --- | --- | --- | --- | --- |
+| A Jira service account can read projects and issues and write remote links | Create one on the developer site; call `/myself`, list projects, then create, read, update and delete a remote link by `globalId` | Built as designed | A dedicated member's API token, which the connect screen flags as tied to a person | The Jira connection |
+| A service account takes no Jira seat | Compare the site's user count before and after | Nothing to say | Say so on the connect screen | Nothing |
+| Points-based limits apply to service-account traffic | Read `X-RateLimit-*` and `Beta-RateLimit-Policy` on its responses | The budget counts points | The budget counts bursts only | Nothing |
+| A service account can register dynamic webhooks | Try `POST /rest/api/3/webhook` | Offered in place of the admin webhook | The admin webhook, as designed | Nothing |
+| Admin webhooks sign with `X-Hub-Signature` and carry the fields the adapter reads | Capture `jira:issue_created`, `jira:issue_updated` (status, assignee, summary) and `jira:issue_deleted` | Built as designed | Fix the check and the fields read | The Jira webhook route |
+| monday.com service users work as the org credential | Create one, give it a private board, compare the seat count | Built as designed | A dedicated member's personal token | The monday.com connection |
+| `create_webhook` works with that token, and needs a known board permission | Create each event's webhook; capture the `challenge` and every event | Built as designed | Name the permission on the connect screen | monday.com webhooks |
+| Link columns can be set and cleared, status labels report `is_done`, and people columns read back as names | Capture each | Built as designed | Change the column handling | monday.com links |
+| The daily call cap is per account or per token | Watch `RateLimit` across two tokens | Per token: the connection's own | Per account: shared with the customer's other integrations, so the budget assumes half | Nothing |
+| monday.com's GitHub integration reads item IDs from branch names | Try it where monday dev's GitHub integration is available | Nothing changes | Nothing changes: every number is looked up anyway | Nothing |
+| Title candidates without assignees are precise enough | The labeled evaluation set | Keep step 3 | Drop step 3; references, ties and manual links remain | Nothing |
+| A real team's link writes fit the budget | `ambient_pms_link_writes_total` with the first design partners | Nothing changes | Lengthen the debounce | Nothing |
+
+### 2. While building: tests
+
+The Testing strategy below. Every claim checked in stage 1 becomes a fixture the contract tests hold the adapters to, and the weekly live run checks them again.
+
+### 3. In production: check continuously, and never quietly
+
+- **The nightly drift check.** For every linked work item, the link Ambiently wrote is read back and compared with what it last wrote: on Jira by `GET /rest/api/3/issue/{issueIdOrKey}/remotelink?globalId=…`, on monday.com from the link column, 100 items a call. Its reference copy is compared with the tool's current title and status. Every work item Ambiently ever wrote to but no longer links is checked for a leftover link. Differences are repaired and counted (`ambient_pms_drift_total`), and any repair raises `AmbientPmsDrift`, since it means a write was lost or someone changed Ambiently's link by hand. On a monday.com Standard account the check takes a few dozen calls.
+- **Webhook health.** Every change polling finds that no webhook delivered is counted (`missed_by_webhook`); an hour of them means the webhook is broken.
+- **Link precision.** The share of automatic links removed within 30 days, by tool and method, against the proposed 2%; and the shares of suggestions accepted and dismissed. These are reviewed monthly, and each removed automatic link is a candidate for the labeled set.
+- **Reference health.** References that name a connected project or board but no work item in it are counted; a rising count means references are being read wrongly.
+
+Each check is a metric, and each check that finds something raises an alert or turns a status row red.
 
 ## Testing strategy
 
@@ -307,6 +426,12 @@ Two failures would cost the most trust: connecting a tool changing token tasks, 
 | Privacy | A canary string planted in every scenario's prompts and replies never appears in any request to the fakes; a private token task adds nothing to the totals written out; under the kill switch the association step does not run and neither tool is called | Every commit | Zero canary hits; zero calls under the kill switch |
 | Budget | A simulated busy day for a 20-person team (200 token tasks, 50 linked work items, webhook traffic for each) stays under half of monday.com's 1,000 calls a day on Standard, and within Jira's points | Every change to an adapter | Under budget |
 | Failure injection | With either tool down, rate-limited, out of daily calls, or losing webhooks, model requests still succeed, nothing is linked twice (Jira's `globalId`, monday.com's column value), and polling repairs the reference copies once the tool is back | Before each minor release | Zero failed model requests; no duplicate links |
+| Ingestion | Planted secrets (from `packages/redaction/vectors.json`) in titles and assignee names are masked before storage; NUL and lone surrogates come out as U+FFFD; descriptions and bodies are never stored; a duplicate delivery is dropped; an event that fails five times is dropped with a note that has no content, and the events behind it are still handled | Every commit | All pass |
+| Model calls | Title comparisons go through `model.ts` under the system key with the overhead tags, and are recorded as overhead; they do not run under the kill switch or without a model, and references still link then | Every commit | All pass |
+| Lifecycle | Connecting tests the credential and lists projects and boards; backfill links the last 30 days of token tasks; a rotated webhook secret's predecessor works through its grace period and not after; a 401 stops syncing in `credential_failed`, and a new credential catches up; a lost project is marked unreachable; disconnecting removes the webhooks, the links written in the tool when chosen, the credential and the reference copies, and leaves token tasks unchanged; no query ever returns a credential | Every commit | All pass |
+| Operations | Every failure the fakes can produce moves the right metric, fires the right alert (rules tested with `promtool test rules`), and turns the right `pnpm service status` row red (`deploy/tests`) | Every commit | All pass |
+| Production checks | The nightly drift check finds and repairs a link edited by hand in the fake, a lost write, a leftover link and a stale title, within monday.com's daily budget | Every commit | All pass |
+| Dashboard | In `apps/web/test`: each screen's queries show only what the viewer may see, with private token tasks counted in totals but not listed. In a browser, once the repo has browser tests (spec: Testing strategy, the Dashboard layer): connecting Jira and monday.com against the fakes, tying a repository, correcting a link from the task panel and from the work item page, and the review list, with light and dark screenshots and accessibility checks | Every commit | All pass |
 | Labeled evaluation | Associations on real sessions from design partners, each labeled with its right work item or none | Every change to the association step, its thresholds, or the summarizer | Proposal: 98% precision on automatic links; the right item among the top three suggestions 80% of the time; learned ties right every time |
 | Live sandbox | The adapters against a real Atlassian developer site and a real monday.com developer sandbox; monday.com also on its release-candidate API version, three months before it becomes current | Weekly, like the OpenCode compatibility run, and before each release | All pass; a changed shape is captured into fixtures before the adapter changes |
 
@@ -323,6 +448,9 @@ New scripted sessions in `services/worker/src/replay/scenarios.ts`, against the 
 - **Unattributed work.** A call with no known person but a key in its branch. Expected: the explicit link is made, even before the person is known.
 - **A correction sticks.** Dana's token task on `pay-142-retry-uploads` is linked to PAY-142 automatically, and she removes the link. The session goes on with more calls on the same branch. Expected: no new link to PAY-142, the token task unchanged, and the remote link on PAY-142 deleted at the next refresh. A second run where she also blocks the branch: a new token task on that branch is not linked either, while one on another branch with the same key still is.
 - **A replaced link.** A person replaces an automatic link to PAY-142 with PAY-150. Expected: a `manual` link to PAY-150, PAY-142's totals dropping to what is left, both remote links refreshed, and a `link` event in the activity log.
+- **A poisoned event.** An issue title holding a NUL and a planted secret, followed by ten ordinary events. Expected: the title stored masked, with U+FFFD in place of the NUL; all ten handled; nothing set aside.
+- **A revoked credential.** The fake starts answering 401. Expected: `credential_failed`, no further calls, the status row red. After a new credential: polling catches up, and links due from references made in the meantime appear.
+- **Disconnecting.** Expected: remote links deleted by `globalId`, reference copies, ties and associations gone, an activity log entry on each affected token task, and every token task unchanged.
 
 ### Sandboxes and credentials
 
@@ -331,28 +459,16 @@ New scripted sessions in `services/worker/src/replay/scenarios.ts`, against the 
 - Credentials reach the live tests as `TEST_JIRA_*` and `TEST_MONDAY_*`, and those tests run only when the variables are set, like the bucket test with `TEST_S3_ENDPOINT`.
 - Webhooks need a public URL to arrive at, so their payloads are captured by hand whenever fixtures are refreshed; the weekly run covers the API calls.
 
-## Still to try on a real site
+## Open decisions
 
-Both tools:
+The questions a real site can answer are in the table under Verification strategy, stage 1. These are left for a person to decide:
 
 - [ ] Should cost per person ever be written into either tool?
 - [ ] Are three agreeing references in 30 days the right point to learn a tie, and is a whole Jira project or board narrow enough in practice?
-- [ ] How many association writes does a real team generate in a day, to check the budget test's numbers?
-- [ ] Without assignees to narrow them, are title candidates in a tied container precise enough to be worth suggesting?
-- [ ] Should a token task's owner be told when their work is linked automatically, or is the task panel and the team's review list enough?
+- [ ] Should a token task's owner be told when their work is linked automatically, or are the task panel and the team's review list enough?
+- [ ] Is Jira Data Center wanted before its end of life?
 
-Jira:
-
-- [ ] Does a service account use a Jira seat? A user-filed Atlassian ticket (AX-1723) quotes Atlassian saying service accounts do not count toward user limits.
-- [ ] Can a service account's OAuth credential register dynamic webhooks, and do the points-based limits apply to it?
-- [ ] Is Data Center wanted before its end of life?
-
-monday.com:
-
-- [ ] Do service users work as the org credential: who can create one, does it take a seat, and how is it given access to private boards?
-- [ ] Which board permission does `create_webhook` need?
-- [ ] Does monday.com's GitHub integration also read item IDs from branch names? Its docs name pull request and issue titles and descriptions only.
-- [ ] Is the daily call cap per account or per token?
+The proposals marked as such (the 500-character titles, the 30-day backfill, the 24-hour secret overlap, the alert thresholds, the 2% removal bar) are starting points to confirm once real traffic is seen.
 
 ## Sources
 

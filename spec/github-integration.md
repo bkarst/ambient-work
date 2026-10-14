@@ -157,6 +157,8 @@ GitHub warns that the `installation_id` it passes to an app's setup URL can be s
 3. GitHub returns the browser to the relay with a code and the `installation_id`. The relay exchanges the code for the installer's token, checks with `GET /user/installations` that the installation is theirs, and drops the token.
 4. The relay binds that installation to the deployment, and returns the browser to the deployment with a signed statement naming the installation and the organization.
 
+**Matching an install to its deployment.** Before sending the browser to GitHub, the relay sets a short-lived, HttpOnly session cookie on its own domain. GitHub returns the browser to the relay's setup URL, so the cookie comes back with it, and the relay matches the install by the cookie. Whether GitHub also passes a `state` through installation is unconfirmed (see Verification strategy); if it does, the two must agree. Either way the cookie is built, so the answer does not block the relay. It is also what stops anyone from finishing, in their own browser, an install someone else started.
+
 An installation is bound to one deployment. Moving it to another takes a fresh, verified install by an owner. An owner can suspend or uninstall the app on GitHub at any time, which ends all access at once.
 
 ### Tokens
@@ -213,9 +215,84 @@ Installs and sign-ins travel through the browser, so they need no inbound access
 
 **Publishing the app.** One public GitHub App, which needs no Marketplace listing, and a privacy policy covering what the relay handles. That is installation IDs and organization names, and, for each person signing in, their GitHub ID, login and verified emails for the length of the request.
 
+## Receiving changes and text from GitHub
+
+GitHub's changes take the same path as Jira's and monday.com's (`pms-integration.md`, Receiving changes and text from the tools). Organization webhook deliveries arrive at `POST /api/v1/integrations/{connection}`, are checked against `X-Hub-Signature-256`, and are deduplicated on `X-GitHub-Delivery`. Polled changes are written to the same `pms_event` table. The worker handles each event on its own, and sets aside a note with no content for any event it gives up on.
+
+What is kept of GitHub's text:
+
+- Pull request titles, issue titles, branch names, labels and logins are masked with the shared redaction rules and `storable()` before they are stored.
+- Pull request bodies and commit messages are read for references (closing keywords, `#123`, Jira keys, monday.com item IDs) and never stored. Only the references found, and where, are kept as evidence.
+- Nothing from a pull request's files or diff is read.
+
+Issue title candidates use the same overhead model calls as Jira's (`ambient-work:associate`). The kill switch stops GitHub calls, token requests and evidence alike. Deliveries are answered and dropped, and polling catches up once the switch is off.
+
+## Connection lifecycle
+
+- **After installing** (Connecting GitHub, Installing), the deployment lists the installation's repositories (`GET /installation/repositories`), and the org admin picks those Ambiently reads. Each repository is tied to its own issues from the start. Ambiently then runs the 30-day backfill, as for Jira.
+- **Repositories added or removed on GitHub** are picked up at the next token grant. The deployment rereads the installation's repositories, marks removed ones unreachable, and offers new ones to the admin.
+- **When tokens stop coming:**
+  - **The relay is unreachable:** syncing pauses when the current token runs out (state `no_token`) and resumes from its cursor.
+  - **An owner suspended the app:** GitHub refuses the grant with 403, and the connection goes to `suspended`. It resumes by itself when the owner lifts the suspension.
+  - **The installation is gone:** GitHub answers 404, and the connection goes to `uninstalled`. The relay drops its binding, and only a fresh install brings it back.
+
+  Each of these turns the status row red and shows in Settings.
+- **Disconnecting** (org admins) stops syncing, removes the binding at the relay, and asks the admin to uninstall the app on GitHub, which Ambiently cannot do itself. The connection's reference copies, ties and links are deleted, and each removed link is recorded in its token task's activity log. The `signal` rows that GitHub evidence made stay, so no status moves backwards. Nothing is written to GitHub in v1, so nothing there needs removing.
+- **People's GitHub accounts.** A person can disconnect their own GitHub account in the dashboard, which deletes their `github_account` row; an org admin can remove anyone's.
+- **Keys:**
+  - **The GitHub App's private key.** GitHub allows up to 25 private keys per app, "to rotate keys without downtime". A new key is added in the signing service, the relay switches to it, and the old one is revoked on GitHub (proposal: yearly, and at once on any suspicion).
+  - **The relay's own signing keys** for its statements are published before their first use, so a deployment that caches the published keys never meets one it does not know.
+  - **A deployment's key** rotates when it registers again (The relay).
+  - **An organization webhook's secret** rotates the way Jira's admin webhook secret does: the old one keeps working for 24 hours.
+
+## Dashboard
+
+As in `pms-integration.md`, every read and write goes through the scoped query and mutation modules.
+
+| Screen | Who | What it shows and does |
+| --- | --- | --- |
+| Settings → Integrations, GitHub | Org admins | Install on GitHub. The organization and the repositories read, the token's state and when it was last granted, the optional organization webhook's URL and secret, and disconnect |
+| The Setup page | Every person | "Connect your GitHub account", the account connected, and disconnect |
+| Settings → People | Org admins | Each person's GitHub account and its source (SAML, signed in, or mapped by an admin), and suggestions from no-reply and commit emails to accept |
+| Task panel, Links | As in `pms-integration.md` | Pull requests and commits with how each was linked (`created`, `branch`, `commits`) and the evidence each carried (checks, merge, deployment). Issues appear as work items. Corrections as under Correcting links |
+| Work item page | As in `pms-integration.md` | For issues |
+
+## Operations
+
+GitHub reports into the shared metrics with `tool="github"` (`pms-integration.md`, Operations), its budget read from `x-ratelimit-remaining`. Besides those:
+
+| Metric | Type | Counts |
+| --- | --- | --- |
+| `ambient_github_token_grants_total` | Counter | Token requests to the relay, by `outcome` (`granted`, `relay_unreachable`, `suspended`, `uninstalled`, `refused`) |
+| `ambient_github_token_seconds_left` | Gauge | Time left on the current installation token |
+| `ambient_github_commits_unconfirmed` | Gauge | Commit signals more than a day old that GitHub has neither confirmed nor marked rewritten |
+| `ambient_github_untracked_agent_commits_total` | Counter | Commits with an agent's trailer that no token task produced |
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `AmbientGithubNoToken` | No valid installation token for 15 minutes | Critical |
+| `AmbientGithubSuspended` | An installation is suspended or uninstalled | Warning |
+| `AmbientGithubCommitsUnconfirmed` | More than 10% of a day's commit signals are unconfirmed (proposal) | Warning |
+
+The relay has its own metrics and alerts, which Ambiently operates: grants by deployment and outcome, refused requests by reason, sign-ins, and the signing service's errors.
+
+- `AmbientRelayGrantsUnusual` fires when a deployment asks for tokens far more often than once an hour, or for repositories it was not granted before.
+- `AmbientRelayRefusals` fires when refused requests jump.
+
+`pnpm service status` turns the `github` row red when there is no token, the installation is suspended or uninstalled, or a GitHub event is set aside.
+
 ## Data model sketch (proposal)
 
-These add to the tables in `pms-integration.md`, which GitHub reuses: `pms_connection` (tool `github`: the installation ID and organization), `pms_container` (repositories and Projects), `project_container`, `work_item` (issues) and `task_work_item` (gaining the methods `closing_reference` and `linked_branch`).
+These add to the tables in `pms-integration.md`, which GitHub reuses:
+
+- `pms_connection`, with tool `github`: the installation ID and organization, and the states `no_token`, `suspended` and `uninstalled` besides the shared ones.
+- `pms_container`, for repositories and Projects.
+- `pms_event`, for webhook deliveries and polled changes.
+- `project_container`.
+- `work_item`, for issues.
+- `task_work_item`, gaining the methods `closing_reference` and `linked_branch`.
+
+The relay keeps its own small store: deployments, installation bindings and the grant record.
 
 | Entity | Key fields | Notes |
 | --- | --- | --- |
@@ -225,6 +302,40 @@ These add to the tables in `pms-integration.md`, which GitHub reuses: `pms_conne
 | `task_commit` | org, task, repository, SHA as seen, full SHA, signal, pull request, state (`seen`, `confirmed`, `rewritten`), confirmed at | One per commit a token task made. Lets a deployment by SHA find its token tasks |
 
 GitHub's evidence lands as ordinary `signal` rows with source `github`, which the schema already allows.
+
+## Verification strategy
+
+The same three stages as in `pms-integration.md`.
+
+### 1. Before building: check every claim the design rests on
+
+A capture session on the sandbox organization, with the development app, checks these claims. Its responses become the first fixtures.
+
+| Claim or question | How it is checked | If it holds | If not | Blocks |
+| --- | --- | --- | --- | --- |
+| GitHub passes a `state` through installation to the setup URL | Install the development app with a `state` | Checked alongside the relay's cookie | The cookie alone matches the install | Nothing: the cookie is built either way |
+| `GET /user/installations` lists an installation for the owner who just installed it | Install, then call it with their token | Built as designed | Find another check before building the relay | The relay's install binding |
+| A token narrowed by `repository_ids` and to read permissions is refused everywhere else | Use one on an unlisted repository, and for a write | Built as designed | Do not rely on narrowing, and say so in the privacy policy | The relay's token grants |
+| `Pull requests: read` can read `/pulls/{pull_number}/files` | Call it with a narrowed token | The warning under The app stands | Remove the warning | Nothing |
+| A `304` to an authorized conditional request does not count against the limit | Watch `x-ratelimit-remaining` across repeated requests | Poll as designed | Poll less often | Nothing |
+| `merge_commit_sha` is as documented for merge, squash and rebase | Merge one pull request each way | Built as designed | Fix the merge handling | Deployed evidence |
+| `closingIssuesReferences` holds both keywords and sidebar links, and `linkedBranches` holds branches made with "Create a branch" | Make each | Built as designed | Read the issue timeline instead | Issue links |
+| Organization webhooks sign with `X-Hub-Signature-256` and carry the events listed | Capture each event through a tunnel | Built as designed | Fix the check | Organization webhooks |
+| What GitHub's organization audit log records of the app's reads | Read the sandbox organization's audit log after a day of polling | Tell customers how to audit Ambiently | Tell customers what they cannot see | Nothing |
+| SAML identities can be read with the Members permission | Needs an Enterprise Cloud organization with SAML: a design partner's, with their permission | Built as designed | Sign-in and admin mapping only | Nothing |
+| Enterprise Managed Users organizations can install the app and sign in | A design partner on Enterprise Managed Users | Supported | Documented as unsupported | Nothing |
+
+### 2. While building: tests
+
+The Testing strategy below. Each claim from stage 1 becomes a fixture, and the weekly live run checks them again.
+
+### 3. In production: check continuously, and never quietly
+
+- **Commit confirmation.** Every commit signal is confirmed or marked rewritten within a day. A rising unconfirmed share (`AmbientGithubCommitsUnconfirmed`) means SHAs are being read wrongly or polling is missing repositories.
+- **An evidence spot check.** Each night, a sample of produced pull requests whose evidence moved a status is reread from GitHub: their state, merge commit, check conclusions and deployment statuses are compared with the signals recorded. Mismatches are counted in `ambient_pms_drift_total` (`kind` `evidence`) and raise `AmbientPmsDrift`.
+- **Grant reconciliation.** Each day the deployment fetches the relay's grant record for its own installation and compares it with the tokens it received. A grant it never received means something else asked in its name, and raises an alert on both sides.
+- **Untracked agent work.** Its share is shown to org admins; a rising share means people are working around the router.
+- **Link precision.** People should almost never remove a produced link, and a removal is investigated as a bug. Issue links are measured as Jira's are.
 
 ## Testing strategy
 
@@ -250,6 +361,12 @@ The risks are the same two as in `pms-integration.md`: connecting GitHub must no
 | Access and privacy | Who may install or remove the app (org admins) and tie repositories; no prompt or reply canary ever reaches GitHub; nothing is written to GitHub; under the kill switch no GitHub call is made and no evidence is applied | Every commit | All pass |
 | Budget | Polling a 50-repository organization for a working day stays well under its hourly limit in counted (non-`304`) requests | Every change to the adapter | Under half the limit |
 | Failure injection | With GitHub down, rate-limited or its webhooks lost, model requests still succeed, nothing is linked twice, and polling catches up | Before each minor release | Zero failed model requests; no duplicate links |
+| Ingestion | Planted secrets in pull request titles, branch names and issue titles are masked; bodies and commit messages are never stored, only the references found; a duplicate `X-GitHub-Delivery` is dropped; one failing event does not hold up the rest | Every commit | All pass |
+| Lifecycle | Repositories added and removed on GitHub are picked up at the next grant; suspension and uninstall move the connection to `suspended` and `uninstalled`, and lifting a suspension restores it; disconnecting leaves statuses where evidence put them; a person disconnecting their GitHub account removes only their own mapping; an organization webhook's old secret works through its overlap and not after | Every commit | All pass |
+| Key rotation | With two app private keys, the relay switches with no failed grant; deployments accept a statement signed with the relay's next key once it is published, and refuse one signed with a key never published | Every commit, in the relay's code | All pass |
+| Operations | Each failure moves the right metric, fires the right alert and turns the `github` row red; the relay's unusual-grant alert fires on a burst of grants and on a new set of repositories | Every commit | All pass |
+| Production checks | The evidence spot check finds a pull request whose merge or checks changed on GitHub after Ambiently recorded them; grant reconciliation flags a grant the deployment never received | Every commit | All pass |
+| Dashboard | In `apps/web/test`: only org admins install, choose repositories or disconnect, and a person disconnects only their own GitHub account. In a browser, once the repo has browser tests: installing through the fake relay, choosing repositories, connecting a person's account and correcting a pull request link, with light and dark screenshots and accessibility checks | Every commit | All pass |
 | Labeled evaluation | Issue suggestions on design partners' sessions, labeled with the right issue or none | Every change to the association step | Produced links: 100% precision; issue suggestions as in `pms-integration.md` |
 | Live sandbox | The adapter against a real organization: branches, commits, pull requests with closing keywords and linked branches, all three merge methods, a deployment with statuses | Weekly, and before each release | All pass; a changed shape is captured into fixtures first |
 | Install and sign-in, end to end | An owner installs the development app through the relay, and a person signs in, on GitHub's real pages | Before each release, by hand | All pass |
@@ -269,6 +386,9 @@ The seed's scenarios already make GitHub activity: in `flakyLoginTest` Dana comm
 - **A pull request from a fork.** Expected: linked by `branch` through the fork's remote.
 - **Agent work never seen.** A commit carrying Claude Code's trailer arrives in a pull request no token task produced. Expected: counted as untracked agent work, linked to nothing.
 - **A wrong produced link removed.** Two unrelated sessions reuse the branch `fix-tests`, so both token tasks link to its pull request by `branch`, and its checks mark both Tested. Dana removes the link from the second task. Expected: the second task loses the Tested evidence and its status falls back to what its own signals support; the first is unchanged; later checks on that pull request never reach the second task again.
+- **Suspended, then restored.** An owner suspends the app, and the fake refuses grants with 403. Expected: `suspended`, no GitHub calls, the status row red. Once the suspension is lifted: polling catches up, and the evidence from the gap arrives.
+- **The relay down for two hours.** Expected: syncing pauses when the token runs out, and model calls are unaffected. Once the relay is back, the evidence from the gap arrives once each.
+- **A poisoned pull request title,** holding a NUL and a planted secret. Expected: stored masked, and the events behind it handled.
 
 ### Sandbox and credentials
 
@@ -276,17 +396,19 @@ The seed's scenarios already make GitHub activity: in `flakyLoginTest` Dana comm
 - Credentials reach the live tests as `TEST_GITHUB_*`, and those tests run only when the variables are set, like the bucket test with `TEST_S3_ENDPOINT`.
 - Organization webhook payloads are captured by hand when fixtures are refreshed, since they need a public URL; the weekly run covers the API.
 
-## Still to try
+## Open decisions
 
-- [ ] Does the app's installation page pass a `state` through to its setup URL, so the relay can match an install to the deployment that started it?
-- [ ] Can an organization restrict or audit which repositories an installation token was narrowed to? What do GitHub's audit logs show of an app's reads?
+The questions a real organization can answer are in the table under Verification strategy, stage 1. These are left for a person to decide:
+
 - [ ] Where does the relay run and on which domain, which signing service holds the app's key, and who at Ambiently owns the app and can use the key?
-- [ ] How do Enterprise Managed Users organizations, whose users come from the identity provider, handle installing an outside app and signing in to it?
 - [ ] Is a commit status on produced pull requests wanted at all, given that it asks every installation to approve write access?
+- [ ] When, if ever, are GitHub Enterprise Server and Enterprise Cloud with data residency supported?
+
+The proposals marked as such (the alert thresholds, the yearly key rotation, the backfill) are starting points to confirm once real traffic is seen.
 
 ## Sources
 
-- GitHub Apps: [Permissions required for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [Generating an installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app), [About the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)
+- GitHub Apps: [Managing private keys for GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps), [Permissions required for GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [Generating an installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app), [About the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)
 - REST: [Rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), [Best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api), [Commits](https://docs.github.com/en/rest/commits/commits), [Pull requests](https://docs.github.com/en/rest/pulls/pulls)
 - Webhooks: [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads), [Handling failed webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries)
 - Issues: [Linking a pull request to an issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue), [GraphQL schema](https://docs.github.com/public/fpt/schema.docs.graphql) (`closingIssuesReferences`, `linkedBranches`, `createLinkedBranch`, `associatedPullRequests`, `externalIdentities`), [GraphQL reference: issues mutations](https://docs.github.com/graphql/reference/issues)
