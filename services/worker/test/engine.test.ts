@@ -1,6 +1,6 @@
 // Replay layer (spec § Testing strategy): scripted Claude Code, Codex and OpenCode traffic must produce the
 // expected sessions, turns, signals and tasks end to end. Runs against a local Postgres database.
-import { call, session, signal, task, taskContributor, taskLink, team, teamRepo, turn, user } from "@ambient/db";
+import { call, session, signal, task, taskContributor, taskLink, team, teamRepo, turn, user } from "@ambiently/db";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processCall } from "../src/engine";
@@ -198,7 +198,7 @@ describe.each(["responses", "messages", "chat"] as const)("OpenCode session on t
   });
 });
 
-describe.each(["responses", "messages", "chat"] as const)("OpenCode 1.18.35 through Ambient Work's plugin, on the %s format", (wire) => {
+describe.each(["responses", "messages", "chat"] as const)("OpenCode 1.18.35 through Ambiently's plugin, on the %s format", (wire) => {
   it("takes the branch, the repository and each command's exit code from the plugin, and survives a compaction, an interrupt and a rejected request", async () => {
     const records = averageFix({ wire });
     await replay(db, records);

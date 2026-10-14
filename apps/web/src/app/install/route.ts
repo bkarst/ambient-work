@@ -6,7 +6,7 @@ import { routerUrl } from "@/lib/enrollment";
 export async function GET(request: Request) {
   const dashboard = (process.env.AMBIENT_DASHBOARD_URL || new URL(request.url).origin).replace(/\/+$/, "");
   const script = `#!/bin/sh
-# Ambient Work: connects the coding agents on this machine (Claude Code, Codex, OpenCode) to the router,
+# Ambiently: connects the coding agents on this machine (Claude Code, Codex, OpenCode) to the router,
 # and Cursor through its hooks.
 # Read what it does before running it: ${dashboard}/install/connect.py
 set -eu

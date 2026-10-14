@@ -1,6 +1,6 @@
 // Calls that are counted and go no further: the product's own model calls, and every call while the
 // kill switch is on (spec § Testing strategy, Safe rollout).
-import { call, org, session, task, turn } from "@ambient/db";
+import { call, org, session, task, turn } from "@ambiently/db";
 import { eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processCall } from "../src/engine";

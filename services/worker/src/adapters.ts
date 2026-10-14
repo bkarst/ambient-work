@@ -1,6 +1,6 @@
 // Harness adapters (spec § Harness integrations, requirement 1). Each declares how to detect its
 // harness, read session and agent ids, parse the request body, and classify auxiliary calls.
-import type { AccountProvider, Harness } from "@ambient/db";
+import type { AccountProvider, Harness } from "@ambiently/db";
 import type { CallRecord } from "./record";
 import { parseAnthropicBody, parseChatBody, parseResponsesBody, sha, type Transcript } from "./transcript";
 

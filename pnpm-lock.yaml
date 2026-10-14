@@ -10,10 +10,10 @@ importers:
 
   apps/web:
     dependencies:
-      '@ambient/db':
+      '@ambiently/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ambient/worker':
+      '@ambiently/worker':
         specifier: workspace:*
         version: link:../../services/worker
       drizzle-orm:
@@ -90,7 +90,7 @@ importers:
 
   services/worker:
     dependencies:
-      '@ambient/db':
+      '@ambiently/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@aws-sdk/client-s3':

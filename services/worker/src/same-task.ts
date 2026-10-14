@@ -2,7 +2,7 @@
 // summarization). Branch and timing are proxies for intent; the prompt is where the user states
 // it, so it decides. The verdict is formed before the call's transaction, so a model request never
 // holds a session's lock, and `assignTask` applies it only if the session is still where it was.
-import { org, session, task, turn, type Db } from "@ambient/db";
+import { org, session, task, turn, type Db } from "@ambiently/db";
 import { and, desc, eq } from "drizzle-orm";
 import type { HarnessAdapter, SessionRef } from "./adapters";
 import type { ModelConfig } from "./config";

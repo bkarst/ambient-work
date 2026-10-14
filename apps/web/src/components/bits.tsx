@@ -1,4 +1,4 @@
-import type { Harness, TaskStatus } from "@ambient/db";
+import type { Harness, TaskStatus } from "@ambiently/db";
 import { HARNESS_LABEL, initials } from "@/lib/format";
 
 const DOT: Record<TaskStatus, string> = {

@@ -2,7 +2,7 @@
 // arrive with no person behind them are counted and wait in the Unattributed queue. When an admin
 // says whose they are, their past activity is given to that person: the calls and sessions, and
 // the tasks those sessions would have opened had the person been known at the time.
-import { apiKey, call, providerAccount, session, signal, task, turn, user, type AccountProvider, type Tx } from "@ambient/db";
+import { apiKey, call, providerAccount, session, signal, task, turn, user, type AccountProvider, type Tx } from "@ambiently/db";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DEFAULT_ENROLLMENT_USER_ID, DEFAULT_SYSTEM_USER_ID } from "./config";
 import { assignTask } from "./segmentation";

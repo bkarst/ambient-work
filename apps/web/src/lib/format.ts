@@ -1,4 +1,4 @@
-import type { Harness, TaskStatus } from "@ambient/db";
+import type { Harness, TaskStatus } from "@ambiently/db";
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   planned: "Planned",

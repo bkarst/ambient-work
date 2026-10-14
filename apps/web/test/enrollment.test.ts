@@ -1,5 +1,5 @@
 // Self-enrollment of plan users through the install command.
-import { auditLog, call, membership, providerAccount, session, task, team, user } from "@ambient/db";
+import { auditLog, call, membership, providerAccount, session, task, team, user } from "@ambiently/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";

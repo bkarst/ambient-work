@@ -1,4 +1,4 @@
-import { user } from "@ambient/db";
+import { user } from "@ambiently/db";
 import { asc, eq } from "drizzle-orm";
 import { switchDevUserAction } from "@/app/actions";
 import { LiveRefresh } from "@/components/live-refresh";
@@ -19,7 +19,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     if (!(err instanceof AccessError)) throw err;
     return (
       <main className="mx-auto max-w-md px-6 py-24">
-        <h1 className="text-title font-semibold">Ambient Work</h1>
+        <h1 className="text-title font-semibold">Ambiently</h1>
         <p className="mt-2 text-muted">{err.message}.</p>
       </main>
     );
@@ -31,7 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex h-full">
       <aside className="flex w-44 shrink-0 flex-col border-r border-line bg-surface px-3 py-4">
-        <p className="mb-4 px-2.5 text-title font-semibold tracking-tight">Ambient Work</p>
+        <p className="mb-4 px-2.5 text-title font-semibold tracking-tight">Ambiently</p>
         <Nav settings={seesSettings(viewer)} />
         <div className="mt-auto px-2.5 text-meta text-muted">
           {everyone.length > 0 ? (

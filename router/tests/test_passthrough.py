@@ -2,7 +2,7 @@
 
 import json
 
-from ambient_work_callback import build_record
+from ambiently_callback import build_record
 from helpers import codex_passthrough_kwargs, make_logger
 
 def test_passthrough_record_rebuilds_the_response_and_usage_from_the_raw_stream():

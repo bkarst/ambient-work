@@ -8,7 +8,7 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ["@ambient/db", "@ambient/worker"],
+  transpilePackages: ["@ambiently/db", "@ambiently/worker"],
   devIndicators: { position: "bottom-right" },
 };
 

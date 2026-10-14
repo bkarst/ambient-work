@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ambient_work_callback import DirectoryStager
-from ambient_work_callback.redact import redact, redact_text
+from ambiently_callback import DirectoryStager
+from ambiently_callback.redact import redact, redact_text
 from helpers import PLANTED, claude_code_kwargs, make_logger
 
 VECTORS = json.loads((Path(__file__).parents[2] / "packages" / "redaction" / "vectors.json").read_text())["vectors"]
@@ -50,7 +50,7 @@ async def test_planted_secrets_never_reach_storage_or_the_queue(tmp_path, with_s
 
 
 async def test_bodies_that_cannot_be_checked_are_withheld_and_the_call_still_counts(tmp_path, monkeypatch):
-    import ambient_work_callback.logger as logger_module
+    import ambiently_callback.logger as logger_module
 
     def broken(_payload):
         raise RuntimeError("redaction failed")

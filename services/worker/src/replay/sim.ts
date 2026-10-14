@@ -369,7 +369,7 @@ const OPENCODE_ROUTES: Record<OpenCodeWire, [route: string, callType: string]> =
 
 type OpenCodeStep = { user: string } | { text: string; calls: { id: string; name: string; input: unknown; result: string; failed: boolean; exit: number | null }[] };
 
-/** What Ambient Work's OpenCode plugin adds to each request (installer/connect.py): the repository, and the branch as git has it now. */
+/** What Ambiently's OpenCode plugin adds to each request (installer/connect.py): the repository, and the branch as git has it now. */
 export interface OpenCodePlugin {
   repo: string;
 }
@@ -377,7 +377,7 @@ export interface OpenCodePlugin {
 // Shapes below follow three captured OpenCode 1.18.34 sessions on muse-spark-1.3-contributor, one
 // per wire format its providers can speak: Responses (its built-in OpenAI-style providers),
 // Messages (@ai-sdk/anthropic) and Chat Completions (@ai-sdk/openai-compatible), and three 1.18.35
-// sessions through Ambient Work's plugin, one per format, each with a compaction, an interrupt and a
+// sessions through Ambiently's plugin, one per format, each with a compaction, an interrupt and a
 // request the upstream rejected. The identity headers are the same on all of them, and no tool result
 // carries an exit code: with the plugin, its headers do.
 export class OpenCodeSim extends Sim {

@@ -20,7 +20,7 @@ model_list:
       api_base: os.environ/MUSE_API_BASE
 
 litellm_settings:
-  callbacks: ambient_callback.ambient_work
+  callbacks: ambiently.callback
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The weekly compatibility run for OpenCode (spec § Testing strategy, Compatibility). Installs a
-# release, the newest by default, and runs one session through the router with Ambient Work's plugin,
+# release, the newest by default, and runs one session through the router with Ambiently's plugin,
 # against the stub provider: the model asks for one shell command, a test run whose output says
 # nothing, so only the plugin's exit code can tell the worker it failed. Then it checks that the
 # worker recognized the harness and its release, took the repository and branch from the plugin, and
@@ -30,8 +30,8 @@ export AMBIENT_DATABASE_URL="$DB"
 
 echo "== database and stream"
 psql -q "${DB%/*}/postgres" -c "drop database if exists ${DB##*/}" -c "create database ${DB##*/}"
-pnpm --silent --filter @ambient/db exec tsx src/migrate.ts >/dev/null
-pnpm --silent --filter @ambient/db exec tsx src/seed.ts >/dev/null
+pnpm --silent --filter @ambiently/db exec tsx src/migrate.ts >/dev/null
+pnpm --silent --filter @ambiently/db exec tsx src/seed.ts >/dev/null
 redis-cli -u "${AMBIENT_REDIS_URL:-redis://localhost:6379}" del "$AMBIENT_STREAM" >/dev/null
 
 echo "== router in stub mode on $ROUTER"
@@ -78,7 +78,7 @@ HOME="$WORK/home" XDG_CONFIG_HOME= XDG_DATA_HOME= XDG_CACHE_HOME= XDG_STATE_HOME
 cd - >/dev/null
 
 echo "== worker"
-pnpm --silent --filter @ambient/worker exec tsx src/main.ts --drain >"$WORK/worker.log" 2>&1 || { cat "$WORK/worker.log" >&2; fail "the worker failed"; }
+pnpm --silent --filter @ambiently/worker exec tsx src/main.ts --drain >"$WORK/worker.log" 2>&1 || { cat "$WORK/worker.log" >&2; fail "the worker failed"; }
 
 q() { psql -qAt "$DB" -c "$1"; }
 SESSION="$(q "select harness || '|' || coalesce(harness_version, '') || '|' || coalesce(repo, '') || '|' || coalesce(branch, '') from session where harness = 'opencode'")"

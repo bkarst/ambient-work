@@ -1,8 +1,8 @@
 // Write side of the dashboard and the REST API. Each mutation checks the viewer's rights, records
 // who did what in the activity log, and tells open boards to refresh.
 import "server-only";
-import { auditLog, membership, task, taskEvent, taskLink, TASK_STATUSES, type TaskStatus, type Tx } from "@ambient/db";
-import { allocateTaskKey, notifyTask, refreshStatus } from "@ambient/worker/tasks";
+import { auditLog, membership, task, taskEvent, taskLink, TASK_STATUSES, type TaskStatus, type Tx } from "@ambiently/db";
+import { allocateTaskKey, notifyTask, refreshStatus } from "@ambiently/worker/tasks";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";

@@ -85,7 +85,7 @@ export function webhookRetry(wire: OpenCodeWire = "responses"): CallRecord[] {
 const OC_DEMO = "/Users/lee/src/oc-demo";
 
 /**
- * An OpenCode 1.18.35 session through Ambient Work's plugin, after the ones captured on Oct 6, 2026, one per wire format:
+ * An OpenCode 1.18.35 session through Ambiently's plugin, after the ones captured on Oct 6, 2026, one per wire format:
  * the plugin reports the branch, the repository and each command's exit code, which the conversation
  * never shows. Two prompts, a compaction, a third prompt, a prompt interrupted mid-command, and a
  * prompt the upstream rejected. Pass `plugin: false` for the same session without the plugin.

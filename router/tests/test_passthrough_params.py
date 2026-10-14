@@ -4,7 +4,7 @@ from litellm.llms.anthropic.experimental_pass_through.messages.utils import (
     AnthropicMessagesRequestUtils,
 )
 
-from ambient_work_callback.passthrough_params import FORWARDED, allow_forwarded_params
+from ambiently_callback.passthrough_params import FORWARDED, allow_forwarded_params
 
 # The second request of a Claude Code 2.1.291 session, as the callback captured it: one new
 # message and a pointer to the previous reply, in place of the whole conversation.

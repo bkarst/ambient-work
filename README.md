@@ -1,7 +1,7 @@
-# Ambient Work
+# Ambiently
 
 Turns coding-agent traffic (Claude Code, Codex, OpenCode and others) routed through LiteLLM into tasks with a
-title, status and cost, shown on a Kanban board. Spec: [`spec/ambient-work-spec.md`](spec/ambient-work-spec.md).
+title, status and cost, shown on a Kanban board. Spec: [`spec/ambiently-spec.md`](spec/ambiently-spec.md).
 
 ## Run it locally
 
@@ -63,10 +63,10 @@ ENABLE_TOOL_SEARCH=true ANTHROPIC_BASE_URL=http://localhost:4000 \
 ANTHROPIC_CUSTOM_HEADERS="x-litellm-api-key: Bearer sk-dev-dana" claude
 
 # Codex signed in with ChatGPT (the same block works in ~/.codex/config.toml).
-codex -c 'model_provider="ambient"' -c 'model_providers.ambient={ name = "Ambient", base_url = "http://localhost:4000/codex", wire_api = "responses", requires_openai_auth = true, http_headers = { "x-litellm-api-key" = "Bearer sk-dev-lee" } }'
+codex -c 'model_provider="ambient"' -c 'model_providers.ambient={ name = "Ambiently", base_url = "http://localhost:4000/codex", wire_api = "responses", requires_openai_auth = true, http_headers = { "x-litellm-api-key" = "Bearer sk-dev-lee" } }'
 ```
 
-Then `pnpm --filter @ambient/worker start --drain` (or a running `pnpm dev:worker`) turns the
+Then `pnpm --filter @ambiently/worker start --drain` (or a running `pnpm dev:worker`) turns the
 captured calls into tasks.
 
 ### OpenCode
@@ -74,7 +74,7 @@ captured calls into tasks.
 OpenCode runs on the org's provider keys, so it needs a router key of its own per person and
 machine. Create one on the Setup page (it is shown once, inside the install line), then run that
 line: it checks the key with the router, points OpenCode's `anthropic` (Messages) and `openai`
-(Responses) providers at the router with it, and writes Ambient Work's plugin to
+(Responses) providers at the router with it, and writes Ambiently's plugin to
 `~/.config/opencode/plugins/`. The plugin adds each shell command's exit code, the branch and the
 repository to every request OpenCode sends the router; OpenCode keeps all three from the model.
 

@@ -1,7 +1,7 @@
 {
   "about": [
     "The one definition of what counts as a secret (spec: Privacy, security and retention, Redaction).",
-    "Loaded by router/ambient_work_callback/redact.py, which masks before anything is stored, and by services/worker/src/redact.ts, which masks what the worker writes and sends. vectors.json beside this file is run by both test suites.",
+    "Loaded by router/ambiently_callback/redact.py, which masks before anything is stored, and by services/worker/src/redact.ts, which masks what the worker writes and sends. vectors.json beside this file is run by both test suites.",
     "Rules apply in order: specific tokens first, so the broader rules after them find those already masked.",
     "pattern: a regular expression in the syntax Python and JavaScript share, matched as ASCII. No flags: a rule marked lowered is written in lower case and matched against the text with A-Z lowered. Whitespace is spelled out, since the two languages disagree on what \\s covers.",
     "group: which group is the secret; 0 is the whole match. literals: at least one must be present (in the lowered text for a lowered rule) or the pattern is skipped; they are a cheap test and must never change a result.",

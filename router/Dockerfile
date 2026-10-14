@@ -1,4 +1,4 @@
-# The LiteLLM proxy with the Ambient Work callback. Build from the repository root, because the
+# The LiteLLM proxy with the Ambiently callback. Build from the repository root, because the
 # callback loads the redaction rules it shares with the worker from packages/redaction:
 #   docker build -f router/Dockerfile -t ambient-proxy .
 FROM python:3.12-slim

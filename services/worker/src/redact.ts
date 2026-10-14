@@ -1,6 +1,6 @@
 // Masks secrets (spec § Privacy, security and retention: Redaction). What counts as a secret is
 // defined once, in packages/redaction/rules.json. The callback loads the same file
-// (router/ambient_work_callback/redact.py) and masks before anything is stored; the worker masks
+// (router/ambiently_callback/redact.py) and masks before anything is stored; the worker masks
 // again whatever it writes and sends, since replays and tests bypass the callback, and summarizer
 // output. Both test suites run the vectors beside the rules.
 import { existsSync, readFileSync } from "node:fs";

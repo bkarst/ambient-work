@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from ambient_work_callback import build_record
+from ambiently_callback import build_record
 from helpers import claude_code_kwargs
 
 def test_build_record_maps_litellm_fields():

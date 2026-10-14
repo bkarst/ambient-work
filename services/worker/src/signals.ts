@@ -1,6 +1,6 @@
 // Signal extraction (spec § Capture pipeline, step 6): turns tool calls and their results into
 // evidence the status rules can cite.
-import type { SignalKind } from "@ambient/db";
+import type { SignalKind } from "@ambiently/db";
 import { analyzeCommand, outputShowsFailure, outputShowsPass, type CommandRules } from "./commands";
 import type { Msg, Part } from "./transcript";
 

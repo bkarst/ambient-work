@@ -1,8 +1,8 @@
 // Read side of Settings (spec § Dashboard experience, Settings; § Orgs, teams and access control).
 // Like lib/queries.ts, every function takes the viewer and returns only what they may administer.
 import "server-only";
-import { auditLog, call, membership, session, task, team, teamRepo, user } from "@ambient/db";
-import { isMappable } from "@ambient/worker/attribution";
+import { auditLog, call, membership, session, task, team, teamRepo, user } from "@ambiently/db";
+import { isMappable } from "@ambiently/worker/attribution";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
 import { AccessError, adminTeams, isOrgAdmin, isTeamAdmin, type Viewer } from "./viewer";

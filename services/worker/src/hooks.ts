@@ -7,7 +7,7 @@
 //
 // Every event is handled so that seeing it twice changes nothing: a turn is keyed by the harness's
 // prompt id, a signal by its tool call, a call by its model request.
-import { call, hookEvent, org, session, signal, task, team, turn, user, DEFAULT_AUTO_STATUS_RULES, type Db, type Harness, type Tx } from "@ambient/db";
+import { call, hookEvent, org, session, signal, task, team, turn, user, DEFAULT_AUTO_STATUS_RULES, type Db, type Harness, type Tx } from "@ambiently/db";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { ADAPTERS, type HarnessAdapter } from "./adapters";
 import type { ModelConfig } from "./config";

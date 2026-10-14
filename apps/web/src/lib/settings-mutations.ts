@@ -1,8 +1,8 @@
 // Write side of Settings. Each mutation checks the viewer's rights and writes the audit log
 // (spec § Orgs, teams and access control: membership and role changes, privacy changes).
 import "server-only";
-import { apiKey, auditLog, hookToken, membership, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES, type OrgRole, type Tx } from "@ambient/db";
-import { AttributionError, reattribute, type UnknownIdentity } from "@ambient/worker/attribution";
+import { apiKey, auditLog, hookToken, membership, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES, type OrgRole, type Tx } from "@ambiently/db";
+import { AttributionError, reattribute, type UnknownIdentity } from "@ambiently/worker/attribution";
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";

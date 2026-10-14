@@ -2,7 +2,7 @@
 // through the LiteLLM proxy under a system key so its cost lands in the same ledger as overhead.
 // Off until the proxy URL and system key are set and a model is named (config.ts); cards then keep
 // their first-prompt titles.
-import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambient/db";
+import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambiently/db";
 import { and, asc, desc, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ModelConfig } from "./config";

@@ -3,7 +3,7 @@
 // signals, calls and task a routed session would. The fixture is a real Claude Code 2.1.292 session
 // put through the forwarder's own code.
 import { readFileSync } from "node:fs";
-import { call, hookEvent, org, session, signal, task, team, turn, user, type Db } from "@ambient/db";
+import { call, hookEvent, org, session, signal, task, team, turn, user, type Db } from "@ambiently/db";
 import { asc, eq, isNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { processHookEvents, type DroppedHookEvents } from "../src/hooks";

@@ -64,7 +64,7 @@ jobs:
       - run: uv run pytest
       # The install command has no dependencies and has to run on the Python a Mac ships with.
       - run: python3 -m unittest discover ../installer/tests
-      # pnpm service (deploy/ambient-work) is the same kind of file; its tests need no Mac.
+      # pnpm service (deploy/ambiently) is the same kind of file; its tests need no Mac.
       - run: python3 -m unittest discover ../deploy/tests
 
   compose:

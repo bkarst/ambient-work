@@ -1,6 +1,6 @@
 // What the tests that need Postgres share: one database, emptied and reseeded before each test.
 // Files run one at a time (vitest.config.ts), so they can all use the same one.
-import { createDb, task, taskEvent, type Db } from "@ambient/db";
+import { createDb, task, taskEvent, type Db } from "@ambiently/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { runMigrations } from "../../../packages/db/src/migrate";

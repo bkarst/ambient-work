@@ -22,7 +22,7 @@ COPY installer installer
 # Also runs migrations, the seed and the kill switch: `pnpm db:migrate`, `pnpm kill-switch on`.
 FROM base AS worker
 USER node
-CMD ["pnpm", "--filter", "@ambient/worker", "exec", "tsx", "src/main.ts"]
+CMD ["pnpm", "--filter", "@ambiently/worker", "exec", "tsx", "src/main.ts"]
 
 # The production dashboard. Sign-in is not built yet (spec, Remaining work step 11) and the
 # development sign-in is off in a production build, so until then Compose runs `web-dev`.

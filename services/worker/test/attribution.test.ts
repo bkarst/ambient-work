@@ -1,6 +1,6 @@
 // The Unattributed queue (spec § Task ownership and attribution, rule 6): calls with no person
 // behind them are counted, and mapping the identity later gives its past activity to that person.
-import { apiKey, call, membership, providerAccount, session, signal, task, team, teamRepo, turn, user } from "@ambient/db";
+import { apiKey, call, membership, providerAccount, session, signal, task, team, teamRepo, turn, user } from "@ambiently/db";
 import { eq, isNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { AttributionError, reattribute } from "../src/attribution";

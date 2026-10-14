@@ -18,7 +18,7 @@ import {
   type HighWater,
   type OverheadKind,
   type Tx,
-} from "@ambient/db";
+} from "@ambiently/db";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { outerDir, pickAdapter, reportedContext, withReportedExitCodes, type HarnessAdapter, type ProviderAccount, type SessionRef } from "./adapters";
 import { DEFAULT_ENROLLMENT_USER_ID, DEFAULT_SYSTEM_USER_ID, type ModelConfig } from "./config";

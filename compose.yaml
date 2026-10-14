@@ -161,7 +161,7 @@ services:
     build:
       context: .
       target: worker
-    command: ["pnpm", "--filter", "@ambient/worker", "exec", "tsx", "src/main.ts"]
+    command: ["pnpm", "--filter", "@ambiently/worker", "exec", "tsx", "src/main.ts"]
     environment:
       <<: *ambient
       AMBIENT_WORKER_METRICS_PORT: "9465"

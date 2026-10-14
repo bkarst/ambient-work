@@ -1,7 +1,7 @@
 // Task segmentation (spec § Task detection and summarization): which task a new turn belongs to.
 // Cheap signals decide: an explicit task key, the same branch, a short gap, or a recent open task
 // on the same repository and branch. Runs inside the transaction that processes the call.
-import { membership, session, task, taskEvent, taskLink, team, teamRepo, type LinkMethod, type Tx } from "@ambient/db";
+import { membership, session, task, taskEvent, taskLink, team, teamRepo, type LinkMethod, type Tx } from "@ambiently/db";
 import { and, desc, eq, gte, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isDefaultBranch } from "./status";

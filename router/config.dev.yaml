@@ -29,7 +29,7 @@ model_list:
       api_base: os.environ/OPEN_ROUTER_API_BASE
 
 litellm_settings:
-  callbacks: ambient_callback.ambient_work
+  callbacks: ambiently.callback
 
 general_settings:
   # Fixed dev keys (sk-dev-dana, sk-dev-lee, sk-dev-sam) instead of virtual keys; see dev_auth.py.

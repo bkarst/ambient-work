@@ -1,6 +1,6 @@
 // Live board updates: one Postgres LISTEN per server process, fanned out to every open SSE stream.
 import "server-only";
-import { TASK_CHANNEL, type TaskNotification } from "@ambient/db";
+import { TASK_CHANNEL, type TaskNotification } from "@ambiently/db";
 import { pg } from "./db";
 
 type Listener = (n: TaskNotification) => void;

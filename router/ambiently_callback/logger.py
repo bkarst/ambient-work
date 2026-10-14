@@ -25,7 +25,7 @@ except Exception:  # litellm is absent in unit tests of the sink and record buil
         pass
 
 
-class AmbientWorkLogger(CustomLogger):
+class AmbientlyLogger(CustomLogger):
     def __init__(self, sink: Sink, queue_size: int = 10_000) -> None:
         super().__init__()
         self.sink = sink
@@ -34,7 +34,7 @@ class AmbientWorkLogger(CustomLogger):
         self._task: asyncio.Task | None = None
 
     @classmethod
-    def from_env(cls) -> "AmbientWorkLogger":
+    def from_env(cls) -> "AmbientlyLogger":
         import redis.asyncio as redis
 
         settings = Settings.from_env()
@@ -54,8 +54,8 @@ class AmbientWorkLogger(CustomLogger):
             version = metrics.litellm_version()
             if not metrics.litellm_supported(version):
                 low, high = (".".join(map(str, v)) for v in metrics.SUPPORTED_LITELLM)
-                logging.getLogger("ambient_work").warning(
-                    "LiteLLM %s is outside the range the Ambient Work callback is tested against (>=%s,<%s); capture may be incomplete", version, low, high
+                logging.getLogger("ambiently").warning(
+                    "LiteLLM %s is outside the range the Ambiently callback is tested against (>=%s,<%s); capture may be incomplete", version, low, high
                 )
             if port:
                 metrics.serve(port, lambda: self.metrics_text(version))

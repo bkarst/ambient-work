@@ -6,7 +6,7 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: { default: "Ambient Work", template: "%s · Ambient Work" },
+  title: { default: "Ambiently", template: "%s · Ambiently" },
   description: "What your coding agents are working on, and how far it got.",
 };
 

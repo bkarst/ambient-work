@@ -5,9 +5,9 @@
 // `hook_event` (services/worker/src/hooks.ts).
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { hookEvent, hookToken, user, type Tx } from "@ambient/db";
-import { redactDeep } from "@ambient/worker/redact";
-import { storable } from "@ambient/worker/storable";
+import { hookEvent, hookToken, user, type Tx } from "@ambiently/db";
+import { redactDeep } from "@ambiently/worker/redact";
+import { storable } from "@ambiently/worker/storable";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";

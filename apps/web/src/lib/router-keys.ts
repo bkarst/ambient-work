@@ -6,7 +6,7 @@
 // as it does for any key. Only the hash is stored; LiteLLM records the same SHA-256 on every call.
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { apiKey, user } from "@ambient/db";
+import { apiKey, user } from "@ambiently/db";
 import { and, asc, eq, isNull, like } from "drizzle-orm";
 import { db } from "./db";
 import { devAuthEnabled } from "./viewer";

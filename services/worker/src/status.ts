@@ -1,7 +1,7 @@
 // Status inference (spec § Status model and inference). Status is a pure function of a task's
 // signals: it moves forward only on evidence, and falls back to In progress when a later edit
 // invalidates that evidence.
-import type { AutoStatusRules, SignalKind, TaskFlags, TaskStatus } from "@ambient/db";
+import type { AutoStatusRules, SignalKind, TaskFlags, TaskStatus } from "@ambiently/db";
 
 export interface StatusSignal {
   id: string;

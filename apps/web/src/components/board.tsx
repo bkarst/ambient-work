@@ -1,6 +1,6 @@
 "use client";
 
-import { TASK_STATUSES, type TaskStatus } from "@ambient/db/constants";
+import { TASK_STATUSES, type TaskStatus } from "@ambiently/db/constants";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { startTransition, useOptimistic, useState } from "react";

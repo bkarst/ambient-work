@@ -1,6 +1,6 @@
 "use client";
 
-import { TASK_STATUSES, type TaskStatus } from "@ambient/db/constants";
+import { TASK_STATUSES, type TaskStatus } from "@ambiently/db/constants";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { editTaskAction, moveTaskAction, resolveSuggestionAction, resumeAutoAction, setCriterionAction } from "@/app/actions";

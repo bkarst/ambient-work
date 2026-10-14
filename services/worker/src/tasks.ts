@@ -14,7 +14,7 @@ import {
   type TaskNotification,
   type TaskStatus,
   type Tx,
-} from "@ambient/db";
+} from "@ambiently/db";
 import { asc, eq, sql } from "drizzle-orm";
 import { autoMoveAllowed, deriveStatus } from "./status";
 

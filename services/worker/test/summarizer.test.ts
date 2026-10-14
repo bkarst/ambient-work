@@ -1,5 +1,5 @@
 // Summaries (spec § Task detection and summarization), against a model that is always a stand-in.
-import { summary, task, turn } from "@ambient/db";
+import { summary, task, turn } from "@ambiently/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { flakyLoginTest, orderHistory, plannedRateLimit } from "../src/replay/scenarios";

@@ -10,7 +10,7 @@ import time
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from ambient_work_callback.settings import Settings
+from ambiently_callback.settings import Settings
 
 
 def main(attempts: int = 60, pause: float = 2.0) -> int:

@@ -1,6 +1,6 @@
 "use server";
 
-import type { TaskStatus } from "@ambient/db";
+import type { TaskStatus } from "@ambiently/db";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";

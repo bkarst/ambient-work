@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from ambient_work_callback import BucketStager, DirectoryStager, Settings
+from ambiently_callback import BucketStager, DirectoryStager, Settings
 from helpers import PLANTED, claude_code_kwargs, make_logger
 
 async def test_success_event_lands_on_the_stream_with_inline_payload(tmp_path):

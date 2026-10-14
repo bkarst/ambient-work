@@ -1,7 +1,7 @@
 // Redaction (spec § Privacy, security and retention). The vectors are shared with the callback's
-// implementation in router/ambient_work_callback/redact.py.
+// implementation in router/ambiently_callback/redact.py.
 import { readFileSync } from "node:fs";
-import { signal, task, taskEvent, turn } from "@ambient/db";
+import { signal, task, taskEvent, turn } from "@ambiently/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { redact, redactDeep } from "../src/redact";

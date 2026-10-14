@@ -1,6 +1,6 @@
 // Redis Streams consumer (spec § System architecture: a queue between capture and processing).
 // At-least-once delivery; the engine is idempotent on the call id, so redelivery is safe.
-import type { Db } from "@ambient/db";
+import type { Db } from "@ambiently/db";
 import type { Redis } from "ioredis";
 import { DEFAULT_STREAM, type ModelConfig } from "./config";
 import { processAndStore } from "./engine";

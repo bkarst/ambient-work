@@ -1,5 +1,5 @@
-// The contract between the LiteLLM callback (router/ambient_work_callback) and the worker.
-// Keep in sync with router/ambient_work_callback/record.py.
+// The contract between the LiteLLM callback (router/ambiently_callback) and the worker.
+// Keep in sync with router/ambiently_callback/record.py.
 import { z } from "zod";
 
 const nullableString = z.string().nullish().transform((v) => v ?? null);

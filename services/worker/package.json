@@ -1,5 +1,5 @@
 {
-  "name": "@ambient/worker",
+  "name": "@ambiently/worker",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ambient/db": "workspace:*",
+    "@ambiently/db": "workspace:*",
     "@aws-sdk/client-s3": "^3.1146.0",
     "drizzle-orm": "^0.45.3",
     "ioredis": "^5.6.1",

@@ -1,4 +1,4 @@
-"""The parts of `pnpm service` (deploy/ambient-work) that need no launchd: reading the .env, finding
+"""The parts of `pnpm service` (deploy/ambiently) that need no launchd: reading the .env, finding
 Postgres and Redis, talking to Redis, reading the logs, and judging the status from its rows.
 
     python3 -m unittest discover deploy/tests
@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 # The script has no .py extension, so it is loaded by path.
-_loader = importlib.machinery.SourceFileLoader("service", str(Path(__file__).resolve().parents[1] / "ambient-work"))
+_loader = importlib.machinery.SourceFileLoader("service", str(Path(__file__).resolve().parents[1] / "ambiently"))
 service = importlib.util.module_from_spec(importlib.util.spec_from_loader("service", _loader))
 _loader.exec_module(service)
 

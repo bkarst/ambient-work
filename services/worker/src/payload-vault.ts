@@ -2,7 +2,7 @@
 // full bodies; the worker parses them, stores what the call added (payload-delta.ts) under the
 // org's own key, and removes the staged copy.
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { Db } from "@ambient/db";
+import type { Db } from "@ambiently/db";
 import type { Config } from "./config";
 import { open, seal, WrappedKeyRing, type KeyRing } from "./payload-crypto";
 import type { StoredPayload } from "./payload-delta";

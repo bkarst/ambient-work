@@ -2,7 +2,7 @@
 
 import json
 
-from ambient_work_callback import AmbientWorkLogger, Sink
+from ambiently_callback import AmbientlyLogger, Sink
 
 # Built from parts so no file here holds a string a secret scanner would flag.
 PLANTED = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -69,7 +69,7 @@ def claude_code_kwargs(call_id="call-1", body_chars=200):
 def make_logger(tmp_path, **sink_kwargs):
     redis = FakeRedis()
     sink = Sink(redis=redis, buffer_path=tmp_path / "buffer.jsonl", **sink_kwargs)
-    return AmbientWorkLogger(sink), redis
+    return AmbientlyLogger(sink), redis
 
 
 class HeadersObject:

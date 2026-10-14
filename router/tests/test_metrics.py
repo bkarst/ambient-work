@@ -8,7 +8,7 @@ from helpers import claude_code_kwargs, make_logger
 async def test_metrics_report_what_the_callback_did(tmp_path):
     import urllib.request
 
-    from ambient_work_callback import metrics
+    from ambiently_callback import metrics
 
     logger, redis = make_logger(tmp_path)
     await logger.async_log_success_event(claude_code_kwargs(), None, None, None)
@@ -34,7 +34,7 @@ async def test_metrics_report_what_the_callback_did(tmp_path):
 
 
 def test_the_supported_litellm_range_matches_the_pinned_one():
-    from ambient_work_callback import metrics
+    from ambiently_callback import metrics
 
     assert metrics.litellm_supported("1.104.0") and metrics.litellm_supported("1.104.9")
     assert not metrics.litellm_supported("1.103.9") and not metrics.litellm_supported("1.105.0")

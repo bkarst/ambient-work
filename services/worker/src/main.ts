@@ -1,6 +1,6 @@
 // The worker process: wires the settings to the consumer and its three background jobs
 // (summaries, retention, metrics) and stops them together.
-import { createDb, org } from "@ambient/db";
+import { createDb, org } from "@ambiently/db";
 import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";

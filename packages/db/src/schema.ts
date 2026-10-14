@@ -1,4 +1,4 @@
-// Data model from spec/ambient-work-spec.md § Data model.
+// Data model from spec/ambiently-spec.md § Data model.
 // Every table except `org` carries `org_id`.
 import { sql } from "drizzle-orm";
 import {

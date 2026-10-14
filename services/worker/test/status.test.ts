@@ -1,4 +1,4 @@
-import { DEFAULT_AUTO_STATUS_RULES, type SignalKind } from "@ambient/db";
+import { DEFAULT_AUTO_STATUS_RULES, type SignalKind } from "@ambiently/db";
 import { describe, expect, it } from "vitest";
 import { autoMoveAllowed, deriveStatus, type StatusSignal } from "../src/status";
 

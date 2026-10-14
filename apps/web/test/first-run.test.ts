@@ -1,5 +1,5 @@
 // First run: creating the org, and proposing the repository map from what the router has seen.
-import { auditLog, membership, org, session, team, teamRepo, user } from "@ambient/db";
+import { auditLog, membership, org, session, team, teamRepo, user } from "@ambiently/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";

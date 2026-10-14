@@ -1,5 +1,5 @@
 import "server-only";
-import { createDb } from "@ambient/db";
+import { createDb } from "@ambiently/db";
 
 // One pool per server process; `next dev` reloads modules, so it lives on globalThis.
 const globalForDb = globalThis as unknown as { ambientDb?: ReturnType<typeof createDb> };

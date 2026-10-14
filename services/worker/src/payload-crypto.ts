@@ -1,7 +1,7 @@
 // Encryption of stored payloads (spec § Privacy, security and retention: Encryption). Each org has
 // its own key; a payload sealed under one cannot be opened under another, or after being moved.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { org, type Db } from "@ambient/db";
+import { org, type Db } from "@ambiently/db";
 import { and, eq, isNull } from "drizzle-orm";
 
 const MAGIC = Buffer.from("AWP1");

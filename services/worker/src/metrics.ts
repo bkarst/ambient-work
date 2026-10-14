@@ -2,7 +2,7 @@
 // dead-lettered records, summarizer latency and spend. The text format is simple enough to write
 // by hand, so there is no client library behind this.
 import { createServer, type Server } from "node:http";
-import { org, task, type Db } from "@ambient/db";
+import { org, task, type Db } from "@ambiently/db";
 import { and, eq, isNotNull, lte, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 

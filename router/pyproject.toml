@@ -1,7 +1,7 @@
 [project]
-name = "ambient-work-router"
+name = "ambiently-router"
 version = "0.0.0"
-description = "LiteLLM capture callback for Ambient Work"
+description = "LiteLLM capture callback for Ambiently"
 requires-python = ">=3.11"
 dependencies = [
   "redis>=5.0",
@@ -9,7 +9,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The proxy itself. The range is the one the callback is tested against; keep it in step with
-# SUPPORTED_LITELLM in ambient_work_callback/metrics.py, and capture real sessions before widening it.
+# SUPPORTED_LITELLM in ambiently_callback/metrics.py, and capture real sessions before widening it.
 proxy = ["litellm[proxy]>=1.104.0,<1.105"]
 # Staging payloads in an S3-compatible bucket instead of a local directory (AMBIENT_PAYLOAD_S3).
 s3 = ["boto3>=1.34"]

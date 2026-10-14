@@ -2,7 +2,7 @@
 // first person to open the dashboard creates it and becomes its owner. After that, what the
 // router has already seen is used to propose which team each repository belongs to.
 import "server-only";
-import { auditLog, membership, org, session, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES } from "@ambient/db";
+import { auditLog, membership, org, session, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES } from "@ambiently/db";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";

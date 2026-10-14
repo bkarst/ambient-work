@@ -1,4 +1,4 @@
-import { versionStatus } from "@ambient/db/constants";
+import { versionStatus } from "@ambiently/db/constants";
 import { describe, expect, it } from "vitest";
 import { outerDir, pickAdapter, reportedContext, withReportedExitCodes } from "../src/adapters";
 import { callRecordSchema, type CallRecord } from "../src/record";

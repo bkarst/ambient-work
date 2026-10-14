@@ -1,4 +1,4 @@
-# Scrapes the two places Ambient Work reports from: the callback inside the proxy, and the worker.
+# Scrapes the two places Ambiently reports from: the callback inside the proxy, and the worker.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s

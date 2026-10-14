@@ -4,8 +4,8 @@
 // own sign-in and registers them here, so nobody has to add the person by hand.
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
-import { auditLog, call, membership, org, providerAccount, team, user } from "@ambient/db";
-import { AttributionError, reattribute } from "@ambient/worker/attribution";
+import { auditLog, call, membership, org, providerAccount, team, user } from "@ambiently/db";
+import { AttributionError, reattribute } from "@ambiently/worker/attribution";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";

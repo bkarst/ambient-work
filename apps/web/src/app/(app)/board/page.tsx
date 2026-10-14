@@ -1,4 +1,4 @@
-import type { Harness } from "@ambient/db";
+import type { Harness } from "@ambiently/db";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Board, type CardTask } from "@/components/board";

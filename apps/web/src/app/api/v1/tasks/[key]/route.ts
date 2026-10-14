@@ -1,4 +1,4 @@
-import type { TaskStatus } from "@ambient/db";
+import type { TaskStatus } from "@ambiently/db";
 import { api } from "@/lib/api";
 import { editTask, moveTask, resumeAuto, taskPatchSchema } from "@/lib/mutations";
 import { getTaskDetail } from "@/lib/queries";

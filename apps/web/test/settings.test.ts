@@ -1,6 +1,6 @@
 // Settings: who may change what (spec § Orgs, teams and access control), and that each change is
 // written to the audit log. Runs against the same local Postgres database as the worker's tests.
-import { auditLog, call, membership, org, session, task, team, teamRepo, user } from "@ambient/db";
+import { auditLog, call, membership, org, session, task, team, teamRepo, user } from "@ambiently/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";

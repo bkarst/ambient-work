@@ -16,7 +16,7 @@ import {
   type Harness,
   type SignalKind,
   type TaskStatus,
-} from "@ambient/db";
+} from "@ambiently/db";
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { AccessError, isTeamAdmin, type Viewer } from "./viewer";

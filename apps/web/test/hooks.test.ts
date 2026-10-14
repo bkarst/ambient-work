@@ -1,7 +1,7 @@
 // Hook capture for sessions the router never sees (spec § Sign-in and onboarding, Hook
 // authentication): the install command gets a per-person hook token, and events sent with it are
 // masked and kept for the worker, under that person's name and nobody else's.
-import { auditLog, hookEvent, hookToken, user } from "@ambient/db";
+import { auditLog, hookEvent, hookToken, user } from "@ambiently/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";

@@ -1,7 +1,7 @@
 // Retention (spec § Privacy, security and retention). Raw payloads and the prompt text copied from
 // them go after the org's payload retention; call metadata goes after its metadata retention.
 // Titles, descriptions, signals and status history are derived data and stay with the task.
-import { call, hookEvent, org, signal, turn, type Db } from "@ambient/db";
+import { call, hookEvent, org, signal, turn, type Db } from "@ambiently/db";
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { PayloadVault } from "./payload-vault";
 

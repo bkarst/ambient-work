@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keeps Ambient Work running in the background on a Mac.
+"""Keeps Ambiently running in the background on a Mac.
 
     pnpm service start [part...] [--mode subscription|api|stub]   on, now and at every login
     pnpm service status                                             what runs, whether it answers, what waits
@@ -114,7 +114,7 @@ def command(part: str) -> List[str]:
     if part == "proxy":
         return ["/bin/bash", str(REPO / "router" / "dev-proxy.sh")]
     if part == "worker":
-        return ["pnpm", "--filter", "@ambient/worker", "start"]
+        return ["pnpm", "--filter", "@ambiently/worker", "start"]
     return ["pnpm", "dev:web"]
 
 
@@ -434,7 +434,7 @@ def load(part: str, data: bytes) -> None:
         out = launchctl("bootstrap", domain(), str(plist_path(part)))
     raise Problem(
         f"launchd would not start the {part}: {(out.stderr or out.stdout).strip()}\n"
-        "If background items are turned off for it, turn ambient-work back on in System Settings, "
+        f"If background items are turned off for it, turn {SCRIPT.name} back on in System Settings, "
         "General, Login Items & Extensions. Over SSH, sign in at the Mac first: agents run in a login session."
     )
 
@@ -464,7 +464,7 @@ def build_menu() -> Optional[bool]:
     info = {
         "CFBundleExecutable": MENU_BINARY.name,
         "CFBundleIdentifier": "ambient-work.menu-bar",
-        "CFBundleName": "Ambient Work",
+        "CFBundleName": "Ambiently",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": "1",
         # In the menu bar only: no Dock icon, no app menu.
@@ -692,10 +692,10 @@ def show(rows: List[Dict[str, str]], specs: Dict[str, Optional[Dict[str, Any]]])
     on = [part for part in PARTS if specs[part]]
     where = str(REPO).replace(str(Path.home()), "~", 1)
     mode = installed_mode()
-    print(f"Ambient Work in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs["proxy"] else ""))
-    elsewhere = {Path(spec["ProgramArguments"][0]).parent.parent for spec in specs.values() if spec and spec.get("ProgramArguments", [""])[0] != str(SCRIPT)}
+    print(f"Ambiently in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs["proxy"] else ""))
+    elsewhere = {spec["ProgramArguments"][0] for spec in specs.values() if spec and spec.get("ProgramArguments", [""])[0] != str(SCRIPT)}
     for other in elsewhere:
-        print(paint(f"The agents run another checkout, {other}. `pnpm service start` here moves them to this one.", "yellow"))
+        print(paint(f"The agents run {other}, not this script. `pnpm service start` here moves them to it.", "yellow"))
     print()
     for r in rows:
         state = paint(r["state"].ljust(18), r["level"])

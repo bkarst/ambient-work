@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call, hookEvent, org, signal, task, turn, user } from "@ambient/db";
+import { call, hookEvent, org, signal, task, turn, user } from "@ambiently/db";
 import { eq, isNotNull } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pickAdapter } from "../src/adapters";

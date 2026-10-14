@@ -51,7 +51,7 @@ export default async function WelcomePage() {
   if (!(await orgExists())) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-16">
-        <h1 className="text-title font-semibold">Welcome to Ambient Work</h1>
+        <h1 className="text-title font-semibold">Welcome to Ambiently</h1>
         <CreateOrg />
       </main>
     );
@@ -67,7 +67,7 @@ export default async function WelcomePage() {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-16">
       <header>
-        <h1 className="text-title font-semibold">Welcome to Ambient Work</h1>
+        <h1 className="text-title font-semibold">Welcome to Ambiently</h1>
         <p className="mt-1 text-muted">Two things get the first task onto a board.</p>
       </header>
 

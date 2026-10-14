@@ -1,7 +1,7 @@
 // Personal router keys (spec § Sign-in and onboarding: API-key traffic): a signed-in person creates
 // one per machine, the router asks the dashboard whether a key is good, and only the key's person or
 // an org admin can revoke it.
-import { apiKey, auditLog, call, membership, session, team, user } from "@ambient/db";
+import { apiKey, auditLog, call, membership, session, team, user } from "@ambiently/db";
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

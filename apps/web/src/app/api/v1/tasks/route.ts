@@ -1,5 +1,5 @@
 // REST API v1 (spec § APIs): list and plan tasks, with the same permissions as the dashboard.
-import { TASK_STATUSES, type Harness, type TaskStatus } from "@ambient/db";
+import { TASK_STATUSES, type Harness, type TaskStatus } from "@ambiently/db";
 import { api } from "@/lib/api";
 import { planTask } from "@/lib/mutations";
 import { getTaskDetail, listTasks } from "@/lib/queries";

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the LiteLLM proxy with the Ambient Work callback for local development.
+# Runs the LiteLLM proxy with the Ambiently callback for local development.
 #   MODE=stub (default)   a stub provider answers model calls, so nothing is billed
 #   MODE=api              real providers, paid by ANTHROPIC_API_KEY / OPENAI_API_KEY / MUSE_API_KEY /
 #                         OPEN_ROUTER_API_KEY

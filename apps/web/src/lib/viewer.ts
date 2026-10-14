@@ -1,6 +1,6 @@
 // Who is looking, and what they may see (spec § Orgs, teams and access control).
 import "server-only";
-import { membership, team, user, type OrgRole, type TeamRole } from "@ambient/db";
+import { membership, team, user, type OrgRole, type TeamRole } from "@ambiently/db";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { cache } from "react";

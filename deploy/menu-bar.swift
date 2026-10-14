@@ -1,5 +1,5 @@
-// Ambient Work's menu bar item: a link to the dashboard, and whether the proxy, the worker and the
-// dashboard are up. `pnpm service start` builds it (deploy/ambient-work, build_menu) and runs it as a
+// Ambiently's menu bar item: a link to the dashboard, and whether the proxy, the worker and the
+// dashboard are up. `pnpm service start` builds it (deploy/ambiently, build_menu) and runs it as a
 // launchd agent, passing that script's path: the menu shows the script's `status --json`, and
 // Restart goes through the script too, so every check lives in one place.
 import AppKit
@@ -95,14 +95,14 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let trouble = on && !(status?.healthy ?? false)
         // A board's three columns, or a warning while something is down.
         let symbol = trouble ? "exclamationmark.triangle" : "rectangle.split.3x1"
-        if #available(macOS 11.0, *), let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Ambient Work") {
+        if #available(macOS 11.0, *), let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Ambiently") {
             image.isTemplate = true
             item.button?.image = image
         } else {
             item.button?.title = trouble ? "AW!" : "AW"
         }
         item.button?.appearsDisabled = !on
-        item.button?.toolTip = !on ? "Ambient Work is off" : trouble ? "Ambient Work: something needs attention" : "Ambient Work is running"
+        item.button?.toolTip = !on ? "Ambiently is off" : trouble ? "Ambiently: something needs attention" : "Ambiently is running"
 
         menu.removeAllItems()
         add("Open Dashboard", action: #selector(openDashboard)).isEnabled = on
@@ -153,7 +153,7 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The text goes in as an argument, so nothing in it can break the script.
         let notify = Process()
         notify.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        notify.arguments = ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Ambient Work needs attention\"", "-e", "end run", text]
+        notify.arguments = ["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"Ambiently needs attention\"", "-e", "end run", text]
         try? notify.run()
     }
 

@@ -191,7 +191,7 @@ wheels = [
 ]
 
 [[package]]
-name = "ambient-work-router"
+name = "ambiently-router"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [

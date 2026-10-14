@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { versionStatus } from "@ambient/db/constants";
+import { versionStatus } from "@ambiently/db/constants";
 import { createRouterKeyAction, revokeHookTokenAction, revokeRouterKeyAction } from "@/app/settings-actions";
 import { HarnessBadge } from "@/components/bits";
 import { CopyButton } from "@/components/panel-controls";

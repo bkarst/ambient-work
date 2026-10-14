@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connects the coding agents on this machine to Ambient Work.
+"""Connects the coding agents on this machine to Ambiently.
 
     connect.py --router URL --dashboard URL --token TOKEN     connect, then tell the dashboard who you are
     connect.py ... --hooks-only                                capture Claude Code through its hooks instead
@@ -54,7 +54,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 HEADER = "x-litellm-api-key"
-BEGIN = "# >>> ambient-work (managed by the Ambient Work install command; `connect.py disconnect` removes it)"
+# How a block this command wrote starts. Blocks are found by this alone, so any wording BEGIN had when
+# one was written still matches.
+MARK = "# >>> ambient-work"
+BEGIN = MARK + " (managed by the Ambiently install command; `connect.py disconnect` removes it)"
 END = "# <<< ambient-work"
 KEPT = "# ambient-work kept: "
 CLAUDE_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ENABLE_TOOL_SEARCH")
@@ -106,7 +109,7 @@ TEXT_LIMIT = 20_000
 # OpenCode's plugin, written to ~/.config/opencode/plugins/. OpenCode keeps a shell command's exit code
 # out of what it sends the model, and names no branch; this adds both to each request it sends the
 # router, with the repository as git names it. Headers go to the router only, never to a provider.
-OPENCODE_PLUGIN = """// Ambient Work (written by its install command; `connect.py disconnect` removes it).
+OPENCODE_PLUGIN = """// Ambiently (written by its install command; `connect.py disconnect` removes it).
 // Adds to each request OpenCode sends the router what the model never sees: the exit code of each
 // shell command the agent ran, and the branch and repository the session works in.
 const ROUTER = __ROUTER__
@@ -133,7 +136,7 @@ function repoName(remote) {
 
 const printable = (value) => (/^[\\x20-\\x7e]{1,200}$/.test(value) ? value : "")
 
-export const AmbientWork = async ({ $, directory }) => {
+export const Ambiently = async ({ $, directory }) => {
   const exits = new Map()
   const git = async (...args) => {
     try {
@@ -542,7 +545,7 @@ def strip_managed(text: str) -> str:
     out: List[str] = []
     inside = False
     for line in text.split("\n"):
-        if line.startswith("# >>> ambient-work"):
+        if line.startswith(MARK):
             inside = True
         elif inside and line.strip() == END:
             inside = False
@@ -569,7 +572,7 @@ def codex_config(original: str, router: str, token: str) -> str:
         "",
         BEGIN,
         "[model_providers.ambient]",
-        'name = "Ambient Work"',
+        'name = "Ambiently"',
         # A ChatGPT sign-in goes through the router's pass-through route, which forwards the login as it is.
         f'base_url = "{router}/codex"',
         'wire_api = "responses"',
@@ -611,8 +614,8 @@ def opencode_version_note(version: str) -> str:
     if not version or version in OPENCODE_VERIFIED:
         return ""
     if version_tuple(version) < min(version_tuple(v) for v in OPENCODE_VERIFIED):
-        return f"OpenCode {version} is older than any release Ambient Work was checked against ({', '.join(OPENCODE_VERIFIED)}); update it with `opencode upgrade`"
-    return f"OpenCode {version} is newer than any release Ambient Work was checked against ({', '.join(OPENCODE_VERIFIED)}); tell your admin if its work looks wrong on the board"
+        return f"OpenCode {version} is older than any release Ambiently was checked against ({', '.join(OPENCODE_VERIFIED)}); update it with `opencode upgrade`"
+    return f"OpenCode {version} is newer than any release Ambiently was checked against ({', '.join(OPENCODE_VERIFIED)}); tell your admin if its work looks wrong on the board"
 
 
 def check_router_key(router: str, key: str) -> None:
@@ -1357,7 +1360,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             say(f"{agent.label}: not installed")
             continue
         text = agent.config.read_text(encoding="utf-8") if agent.config.exists() else ""
-        pointed = agent.key != "cursor" and (args.router in text if args.router else (BEGIN in text or "ANTHROPIC_BASE_URL" in text or (agent.key == "opencode" and plugin_path(agent).exists())))
+        pointed = agent.key != "cursor" and (args.router in text if args.router else (MARK in text or "ANTHROPIC_BASE_URL" in text or (agent.key == "opencode" and plugin_path(agent).exists())))
         hooked = agent.key in ("claude", "cursor") and HOOK_SCRIPT in text
         signed = {
             "plan": "signed in with a plan", "api-key": "signed in with an API key", "router-key": "runs on a personal router key", "none": "not signed in",
@@ -1396,7 +1399,7 @@ def cmd_disconnect(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="connect.py", description="Connects the coding agents on this machine to Ambient Work.")
+    parser = argparse.ArgumentParser(prog="connect.py", description="Connects the coding agents on this machine to Ambiently.")
     parser.add_argument("command", nargs="?", default="connect", choices=["connect", "status", "disconnect", "hook"])
     parser.add_argument("--router", default=os.environ.get("AMBIENT_ROUTER_URL", ""), help="where the agents send their requests")
     parser.add_argument("--dashboard", default=os.environ.get("AMBIENT_DASHBOARD_URL", ""), help="where your board is")
