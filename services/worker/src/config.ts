@@ -22,6 +22,8 @@ const schema = z.object({
   AMBIENT_PROXY_URL: optional,
   AMBIENT_SYSTEM_KEY: optional,
   AMBIENT_SUMMARIZER_MODEL: optional,
+  AMBIENT_DASHBOARD_URL: optional,
+  AMBIENT_PMS_FAKE: optional,
   // An empty value is meaningful here (send no reasoning setting), so it is not folded into "unset".
   AMBIENT_SUMMARIZER_REASONING_EFFORT: z.string().trim().optional(),
 });
@@ -66,6 +68,10 @@ export interface Config {
   model: ModelConfig | null;
   /** The proxy's price map, for model requests that never pass through it (hook-captured sessions). Null without a proxy URL. */
   priceMapUrl: string | null;
+  /** Where the dashboard is reached from outside: the links written into Jira, monday.com and GitHub point into it. */
+  dashboardUrl: string;
+  /** Development only: every connected tool is an in-process fake (integrations/fake.ts), so the dashboard can be tried against one. */
+  pmsFake: boolean;
 }
 
 export const DEFAULT_STREAM = "ambient:calls";
@@ -94,5 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? { proxyUrl: e.AMBIENT_PROXY_URL, apiKey: e.AMBIENT_SYSTEM_KEY, model: e.AMBIENT_SUMMARIZER_MODEL ?? DEFAULT_SUMMARIZER_MODEL, reasoningEffort: e.AMBIENT_SUMMARIZER_REASONING_EFFORT }
         : null,
     priceMapUrl: e.AMBIENT_PROXY_URL ? `${e.AMBIENT_PROXY_URL.replace(/\/+$/, "")}/public/litellm_model_cost_map` : null,
+    dashboardUrl: (e.AMBIENT_DASHBOARD_URL ?? "http://localhost:4100").replace(/\/+$/, ""),
+    pmsFake: e.AMBIENT_PMS_FAKE === "1",
   };
 }

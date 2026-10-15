@@ -1,0 +1,1209 @@
+{
+  "tool": "jira",
+  "capturedAt": "2026-10-15T11:28:34.900Z",
+  "kind": "webhook deliveries",
+  "deliveries": [
+    {
+      "receivedAt": "2026-10-15T11:25:14.779Z",
+      "query": {
+        "triggeredByUser": "account-1"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "4406401771178818103",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063533620,
+        "webhookEvent": "jira:issue_created",
+        "issue_event_type_name": "issue_created",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "accountId": "account-1",
+          "avatarUrls": {},
+          "displayName": "Ambiently",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "app"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:25:33.702-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/2",
+              "id": 2,
+              "key": "new",
+              "colorName": "blue-gray",
+              "name": "New"
+            },
+            "aggregatetimespent": null,
+            "resolution": null,
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": null,
+            "workratio": -1,
+            "summary": "Ambiently webhook capture",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": null,
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 0,
+              "isWatching": true
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "assignee": null,
+            "updated": "2026-10-15T04:25:33.126-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10000",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "To Do",
+              "id": "10000",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "New"
+              }
+            }
+          }
+        },
+        "changelog": {
+          "id": "10033",
+          "items": [
+            {
+              "field": "Status",
+              "fieldtype": "jira",
+              "fieldId": "status",
+              "from": null,
+              "fromString": null,
+              "to": "10000",
+              "toString": "To Do"
+            },
+            {
+              "field": "priority",
+              "fieldtype": "jira",
+              "fieldId": "priority",
+              "from": null,
+              "fromString": null,
+              "to": "3",
+              "toString": "Medium"
+            },
+            {
+              "field": "summary",
+              "fieldtype": "jira",
+              "fieldId": "summary",
+              "from": null,
+              "fromString": null,
+              "to": null,
+              "toString": "Ambiently webhook capture"
+            },
+            {
+              "field": "reporter",
+              "fieldtype": "jira",
+              "fieldId": "reporter",
+              "from": null,
+              "fromString": null,
+              "to": "account-1",
+              "toString": "Ambiently",
+              "tmpFromAccountId": null,
+              "tmpToAccountId": "account-1"
+            }
+          ]
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "4406401771178818103",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "10000",
+            "item": {
+              "externalId": "10005",
+              "reference": "KAN-6",
+              "url": "https://acme.atlassian.net/browse/KAN-6",
+              "title": "Ambiently webhook capture",
+              "statusCategory": "todo",
+              "statusLabel": "To Do",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "account-1",
+            "changedFields": [
+              "Status",
+              "priority",
+              "summary",
+              "reporter"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:25:21.917Z",
+      "query": {
+        "triggeredByUser": "account-1"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "6707051929441392801",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063540862,
+        "webhookEvent": "jira:issue_updated",
+        "issue_event_type_name": "issue_updated",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "accountId": "account-1",
+          "avatarUrls": {},
+          "displayName": "Ambiently",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "app"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:25:33.702-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/2",
+              "id": 2,
+              "key": "new",
+              "colorName": "blue-gray",
+              "name": "New"
+            },
+            "aggregatetimespent": null,
+            "resolution": null,
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": null,
+            "workratio": -1,
+            "summary": "Ambiently webhook capture (renamed by the integration)",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": null,
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 1,
+              "isWatching": true
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "assignee": null,
+            "updated": "2026-10-15T04:25:40.862-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10000",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "To Do",
+              "id": "10000",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "New"
+              }
+            }
+          }
+        },
+        "changelog": {
+          "id": "10034",
+          "items": [
+            {
+              "field": "summary",
+              "fieldtype": "jira",
+              "fieldId": "summary",
+              "from": null,
+              "fromString": "Ambiently webhook capture",
+              "to": null,
+              "toString": "Ambiently webhook capture (renamed by the integration)"
+            }
+          ]
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "6707051929441392801",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "10000",
+            "item": {
+              "externalId": "10005",
+              "reference": "KAN-6",
+              "url": "https://acme.atlassian.net/browse/KAN-6",
+              "title": "Ambiently webhook capture (renamed by the integration)",
+              "statusCategory": "todo",
+              "statusLabel": "To Do",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "account-1",
+            "changedFields": [
+              "summary"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:25:22.894Z",
+      "query": {
+        "triggeredByUser": "account-1"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "1752281244854283039",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063541959,
+        "webhookEvent": "jira:issue_updated",
+        "issue_event_type_name": "issue_generic",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "accountId": "account-1",
+          "avatarUrls": {},
+          "displayName": "Ambiently",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "app"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:25:41.959-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/4",
+              "id": 4,
+              "key": "indeterminate",
+              "colorName": "yellow",
+              "name": "In Progress"
+            },
+            "aggregatetimespent": null,
+            "resolution": null,
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": null,
+            "workratio": -1,
+            "summary": "Ambiently webhook capture (renamed by the integration)",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": null,
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 1,
+              "isWatching": true
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "assignee": null,
+            "updated": "2026-10-15T04:25:41.959-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10001",
+              "description": "This work item is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "In Progress",
+              "id": "10001",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          }
+        },
+        "changelog": {
+          "id": "10035",
+          "items": [
+            {
+              "field": "status",
+              "fieldtype": "jira",
+              "fieldId": "status",
+              "from": "10000",
+              "fromString": "To Do",
+              "to": "10001",
+              "toString": "In Progress"
+            }
+          ]
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "1752281244854283039",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "10000",
+            "item": {
+              "externalId": "10005",
+              "reference": "KAN-6",
+              "url": "https://acme.atlassian.net/browse/KAN-6",
+              "title": "Ambiently webhook capture (renamed by the integration)",
+              "statusCategory": "in_progress",
+              "statusLabel": "In Progress",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "account-1",
+            "changedFields": [
+              "status"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:26:08.527Z",
+      "query": {
+        "triggeredByUser": "account-2"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "140153899213131466",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063587527,
+        "webhookEvent": "jira:issue_updated",
+        "issue_event_type_name": "issue_updated",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=557058%3A82001a66-b58d-406d-8f42-2bd5ab5437dc",
+          "accountId": "account-2",
+          "avatarUrls": {},
+          "displayName": "Person 1",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "atlassian"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:25:41.959-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://acme.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/4",
+              "id": 4,
+              "key": "indeterminate",
+              "colorName": "yellow",
+              "name": "In Progress"
+            },
+            "aggregatetimespent": null,
+            "resolution": null,
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": null,
+            "workratio": -1,
+            "summary": "Ambiently webhook capture (renamed by a person)",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": "2026-10-15T04:26:10.971-0700",
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 1,
+              "isWatching": false
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "assignee": null,
+            "updated": "2026-10-15T04:26:27.527-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10001",
+              "description": "This work item is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "In Progress",
+              "id": "10001",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          }
+        },
+        "changelog": {
+          "id": "10036",
+          "items": [
+            {
+              "field": "summary",
+              "fieldtype": "jira",
+              "fieldId": "summary",
+              "from": null,
+              "fromString": "Ambiently webhook capture (renamed by the integration)",
+              "to": null,
+              "toString": "Ambiently webhook capture (renamed by a person)"
+            }
+          ]
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "140153899213131466",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "10000",
+            "item": {
+              "externalId": "10005",
+              "reference": "KAN-6",
+              "url": "https://acme.atlassian.net/browse/KAN-6",
+              "title": "Ambiently webhook capture (renamed by a person)",
+              "statusCategory": "in_progress",
+              "statusLabel": "In Progress",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "account-2",
+            "changedFields": [
+              "summary"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:26:26.991Z",
+      "query": {
+        "triggeredByUser": "account-2"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "3989706064461246673",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063605699,
+        "webhookEvent": "jira:issue_updated",
+        "issue_event_type_name": "issue_generic",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=557058%3A82001a66-b58d-406d-8f42-2bd5ab5437dc",
+          "accountId": "account-2",
+          "avatarUrls": {},
+          "displayName": "Person 1",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "atlassian"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:26:45.699-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://acme.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/3",
+              "id": 3,
+              "key": "done",
+              "colorName": "green",
+              "name": "Complete"
+            },
+            "aggregatetimespent": null,
+            "resolution": {
+              "self": "https://acme.atlassian.net/rest/api/2/resolution/10000",
+              "id": "10000",
+              "description": "",
+              "name": "Done"
+            },
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": "2026-10-15T04:26:45.664-0700",
+            "workratio": -1,
+            "summary": "Ambiently webhook capture (renamed by a person)",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": "2026-10-15T04:26:10.971-0700",
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 1,
+              "isWatching": false
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "assignee": null,
+            "updated": "2026-10-15T04:26:45.699-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10003",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "id": "10003",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Complete"
+              }
+            }
+          }
+        },
+        "changelog": {
+          "id": "10037",
+          "items": [
+            {
+              "field": "resolution",
+              "fieldtype": "jira",
+              "fieldId": "resolution",
+              "from": null,
+              "fromString": null,
+              "to": "10000",
+              "toString": "Done"
+            },
+            {
+              "field": "status",
+              "fieldtype": "jira",
+              "fieldId": "status",
+              "from": "10001",
+              "fromString": "In Progress",
+              "to": "10003",
+              "toString": "Done"
+            }
+          ]
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "3989706064461246673",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "10000",
+            "item": {
+              "externalId": "10005",
+              "reference": "KAN-6",
+              "url": "https://acme.atlassian.net/browse/KAN-6",
+              "title": "Ambiently webhook capture (renamed by a person)",
+              "statusCategory": "done",
+              "statusLabel": "Done",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "account-2",
+            "changedFields": [
+              "resolution",
+              "status"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:26:43.925Z",
+      "query": {
+        "triggeredByUser": "account-1"
+      },
+      "headers": {
+        "user-agent": "Atlassian Webhook HTTP Client",
+        "content-type": "application/json; charset=UTF-8",
+        "x-atlassian-webhook-flow": "Primary",
+        "x-atlassian-webhook-identifier": "8392035229088702562",
+        "x-hub-signature": "<x-hub-signature present: sha256=…>"
+      },
+      "body": {
+        "timestamp": 1792063623028,
+        "webhookEvent": "jira:issue_deleted",
+        "user": {
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "accountId": "account-1",
+          "avatarUrls": {},
+          "displayName": "Ambiently",
+          "active": true,
+          "timeZone": "America/Los_Angeles",
+          "accountType": "app"
+        },
+        "issue": {
+          "id": "10005",
+          "self": "https://acme.atlassian.net/rest/api/2/issue/10005",
+          "key": "KAN-6",
+          "fields": {
+            "statuscategorychangedate": "2026-10-15T04:26:45.699-0700",
+            "issuetype": {
+              "self": "https://acme.atlassian.net/rest/api/2/issuetype/10003",
+              "id": "10003",
+              "description": "Tasks track small, distinct pieces of work.",
+              "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+              "name": "Task",
+              "subtask": false,
+              "avatarId": 10318,
+              "entityId": "3b3cbfe5-4b1d-4b43-8636-cc367cc18215",
+              "hierarchyLevel": 0
+            },
+            "components": [],
+            "timespent": null,
+            "timeoriginalestimate": null,
+            "project": {
+              "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+              "id": "10000",
+              "key": "KAN",
+              "name": "Payments",
+              "projectTypeKey": "software",
+              "simplified": true,
+              "avatarUrls": {}
+            },
+            "description": null,
+            "fixVersions": [],
+            "statusCategory": {
+              "self": "https://acme.atlassian.net/rest/api/2/statuscategory/3",
+              "id": 3,
+              "key": "done",
+              "colorName": "green",
+              "name": "Done"
+            },
+            "aggregatetimespent": null,
+            "resolution": {
+              "self": "https://acme.atlassian.net/rest/api/2/resolution/10000",
+              "id": "10000",
+              "description": "",
+              "name": "Done"
+            },
+            "timetracking": {},
+            "customfield_10015": null,
+            "security": null,
+            "attachment": [],
+            "aggregatetimeestimate": null,
+            "resolutiondate": "2026-10-15T04:26:45.664-0700",
+            "workratio": -1,
+            "summary": "Ambiently webhook capture (renamed by a person)",
+            "issuerestriction": {
+              "issuerestrictions": {},
+              "shouldDisplay": true
+            },
+            "lastViewed": null,
+            "watches": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/watchers",
+              "watchCount": 1,
+              "isWatching": true
+            },
+            "creator": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "subtasks": [],
+            "created": "2026-10-15T04:25:33.126-0700",
+            "reporter": {
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "accountId": "account-1",
+              "avatarUrls": {},
+              "displayName": "Ambiently",
+              "active": true,
+              "timeZone": "America/Los_Angeles",
+              "accountType": "app"
+            },
+            "customfield_10021": null,
+            "customfield_10000": "{}",
+            "aggregateprogress": {
+              "progress": 0,
+              "total": 0
+            },
+            "priority": {
+              "self": "https://acme.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "customfield_10001": null,
+            "customfield_10026": null,
+            "labels": [
+              "ambiently-capture"
+            ],
+            "environment": null,
+            "customfield_10019": "0|hzzzzz:",
+            "timeestimate": null,
+            "aggregatetimeoriginalestimate": null,
+            "versions": [],
+            "duedate": null,
+            "progress": {
+              "progress": 0,
+              "total": 0
+            },
+            "votes": {
+              "self": "https://acme.atlassian.net/rest/api/2/issue/KAN-6/votes",
+              "votes": 0,
+              "hasVoted": false
+            },
+            "issuelinks": [],
+            "comment": {
+              "comments": [],
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/10005/comment",
+              "maxResults": 0,
+              "total": 0,
+              "startAt": 0
+            },
+            "assignee": null,
+            "worklog": {
+              "startAt": 0,
+              "maxResults": 20,
+              "total": 0,
+              "worklogs": []
+            },
+            "updated": "2026-10-15T04:26:45.699-0700",
+            "status": {
+              "self": "https://acme.atlassian.net/rest/api/2/status/10003",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "id": "10003",
+              "statusCategory": {
+                "self": "https://acme.atlassian.net/rest/api/2/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            }
+          }
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "8392035229088702562",
+        "normalized": [
+          {
+            "kind": "work_item_deleted",
+            "containerExternalId": "10000",
+            "externalId": "10005",
+            "actor": "account-1"
+          }
+        ]
+      }
+    }
+  ]
+}

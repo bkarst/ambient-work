@@ -1,12 +1,14 @@
 // Write side of the dashboard and the REST API. Each mutation checks the viewer's rights, records
 // who did what in the activity log, and tells open boards to refresh.
 import "server-only";
-import { auditLog, membership, task, taskEvent, taskLink, TASK_STATUSES, type TaskStatus, type Tx } from "@ambiently/db";
+import { auditLog, membership, pmsContainer, task, taskEvent, taskLink, workItem, TASK_STATUSES, type TaskStatus, type Tx } from "@ambiently/db";
+import { acceptSuggestion, adapterFor, containerRefs, dismissSuggestion, linkWorkItem, liveConnections, unlinkWorkItem, upsertWorkItem, type RemovalReason } from "@ambiently/worker/integrations";
 import { allocateTaskKey, notifyTask, refreshStatus } from "@ambiently/worker/tasks";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { AccessError, canEditIn, canMove, type Viewer } from "./viewer";
+import { integrationDeps } from "./integrations";
+import { AccessError, canEditIn, canMove, isTeamAdmin, type Viewer } from "./viewer";
 
 type TaskRow = typeof task.$inferSelect;
 
@@ -188,3 +190,87 @@ export async function planTask(v: Viewer, input: PlanTaskInput): Promise<string>
     return created.key;
   });
 }
+
+// -- work items (spec/pms-integration.md § Correcting associations) ---------------------------------
+
+/**
+ * Whoever may edit the task may correct its links: members and admins of its team, and on a
+ * private task only its owner and the team's admins. Nobody needs an account in the tool.
+ */
+async function lockCorrectable(tx: Tx, v: Viewer, key: string): Promise<TaskRow> {
+  const t = await lockTask(tx, v, key);
+  if (t.visibility === "private" && t.ownerId !== v.id && !isTeamAdmin(v, t.teamId)) throw new AccessError("Task not found", 404);
+  if (!canEditIn(v, t.teamId)) throw new AccessError("Viewers cannot change links");
+  return t;
+}
+
+const workItemIdSchema = z.uuid();
+const reasonSchema = z.enum(["wrong_item", "not_tracked", "other"]).optional();
+
+/** "Not this work item": removes the link; the step never makes it again. With `blockBranch`, nor from the task's branches for any later task. */
+export async function unlinkTaskWorkItem(v: Viewer, key: string, input: { workItemId: string; reason?: RemovalReason; blockBranch?: boolean }) {
+  const workItemId = workItemIdSchema.parse(input.workItemId);
+  const reason = reasonSchema.parse(input.reason);
+  await db.transaction(async (tx) => {
+    const t = await lockCorrectable(tx, v, key);
+    await unlinkWorkItem(tx, { taskId: t.id, workItemId, actorId: v.id, reason, blockBranch: !!input.blockBranch });
+    await tx.insert(auditLog).values({ orgId: t.orgId, actorId: v.id, action: "task.work_item.unlink", target: t.key, details: { workItemId, reason: reason ?? null, blockBranch: !!input.blockBranch } });
+  });
+}
+
+export async function acceptTaskWorkItem(v: Viewer, key: string, workItemId: string) {
+  workItemIdSchema.parse(workItemId);
+  await db.transaction(async (tx) => {
+    const t = await lockCorrectable(tx, v, key);
+    await acceptSuggestion(tx, { taskId: t.id, workItemId, actorId: v.id });
+  });
+}
+
+export async function dismissTaskWorkItem(v: Viewer, key: string, workItemId: string) {
+  workItemIdSchema.parse(workItemId);
+  await db.transaction(async (tx) => {
+    const t = await lockCorrectable(tx, v, key);
+    await dismissSuggestion(tx, { taskId: t.id, workItemId, actorId: v.id });
+  });
+}
+
+/** Links a work item Ambiently already has a copy of (from the picker's results or a suggestion). */
+export async function linkTaskWorkItem(v: Viewer, key: string, workItemId: string) {
+  workItemIdSchema.parse(workItemId);
+  await db.transaction(async (tx) => {
+    const t = await lockCorrectable(tx, v, key);
+    const [w] = await tx.select({ id: workItem.id }).from(workItem).where(and(eq(workItem.orgId, t.orgId), eq(workItem.id, workItemId)));
+    if (!w) throw new AccessError("Work item not found", 404);
+    await linkWorkItem(tx, { taskId: t.id, workItemId, actorId: v.id });
+    await tx.insert(auditLog).values({ orgId: t.orgId, actorId: v.id, action: "task.work_item.link", target: t.key, details: { workItemId } });
+  });
+}
+
+/**
+ * Links a work item by what people write for it (`PAY-142`, a monday.com item id, `#12`), looking
+ * it up in every connected project or board. Returns the reference as the tool spells it.
+ */
+export async function linkTaskWorkItemByReference(v: Viewer, key: string, reference: string): Promise<string> {
+  const ref = z.string().trim().min(1).max(100).parse(reference);
+  // Found first, outside the transaction: the tool is never called while the task is locked.
+  const deps = integrationDeps();
+  for (const c of await liveConnections(db, v.orgId)) {
+    const containers = await db.select().from(pmsContainer).where(and(eq(pmsContainer.connectionId, c.id), eq(pmsContainer.state, "ok")));
+    if (!containers.length) continue;
+    const adapter = await adapterFor(db, c, deps);
+    const [item] = await adapter.fetchWorkItems([ref], containerRefs(containers));
+    const k = item && containers.find((x) => x.externalId === item.containerExternalId);
+    if (!item || !k) continue;
+    await db.transaction(async (tx) => {
+      const t = await lockCorrectable(tx, v, key);
+      const workItemId = await upsertWorkItem(tx, c, k.id, item, new Date());
+      await linkWorkItem(tx, { taskId: t.id, workItemId, actorId: v.id });
+      await tx.insert(auditLog).values({ orgId: t.orgId, actorId: v.id, action: "task.work_item.link", target: t.key, details: { workItemId, reference: item.reference } });
+    });
+    return item.reference;
+  }
+  // The task must at least be the viewer's to see, so the answer does not say whether a hidden task exists.
+  await db.transaction((tx) => lockCorrectable(tx, v, key));
+  throw new AccessError(`No work item ${ref} in a connected project or board`, 404);
+}
+export type { RemovalReason };

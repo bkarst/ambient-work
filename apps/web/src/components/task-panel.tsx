@@ -1,8 +1,10 @@
 import Link from "next/link";
-import { clock, COST_STATE_LABEL, HARNESS_LABEL, money, STATUS_LABEL, tokens } from "@/lib/format";
+import { clock, COST_STATE_LABEL, HARNESS_LABEL, money, STATUS_LABEL, tokens, TOOL_LABEL } from "@/lib/format";
 import type { TaskDetail } from "@/lib/queries";
 import { Avatar, Chip, HarnessBadge, SourceMark, StatusDot } from "./bits";
 import { CloseOnEscape, CopyButton, CriterionBox, EditableText, ResumeAutoButton, StatusSelect, SuggestionButtons } from "./panel-controls";
+import { LinkByReference, SuggestionControls, UnlinkControls } from "./work-item-controls";
+
 
 type Signal = TaskDetail["signals"][number];
 
@@ -63,6 +65,9 @@ function timeline(t: TaskDetail): Row[] {
       rows.push({ type: "event", id: e.id, at: e.at, text: `${e.source === "summarizer" ? "Summary updated the" : `${e.actorName ?? "Someone"} edited the`} ${e.field}` });
     } else if (e.kind === "created") {
       rows.push({ type: "event", id: e.id, at: e.at, text: e.source === "user" ? `Planned by ${e.actorName ?? "someone"}` : "Created from agent traffic" });
+    } else if (e.field === "work_item" && (e.kind === "link" || e.kind === "unlink")) {
+      const ref = e.kind === "link" ? e.to : e.from;
+      rows.push({ type: "event", id: e.id, at: e.at, text: `${e.kind === "link" ? "Linked to" : "Unlinked from"} ${ref} ${e.source === "user" ? `by ${e.actorName ?? "someone"}` : "automatically"}` });
     }
   }
   return rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -275,6 +280,31 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
         </Section>
 
         <Section title="Links">
+          {(t.toolsConnected || t.workItems.length > 0) && (
+            <div className="mb-3">
+              <p className="mb-1 text-meta text-muted">Work items</p>
+              {t.workItems.length ? (
+                <ul className="space-y-2">
+                  {t.workItems.map((w) => (
+                    <li key={w.workItemId} className="rounded-md bg-raised p-2 text-body">
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Link href={`/work-items/${w.workItemId}`} className="font-mono text-meta text-muted hover:text-ink">{w.reference}</Link>
+                        <a href={w.url} className="min-w-0 flex-1 truncate text-ink hover:underline">{w.title}</a>
+                        <span className="text-meta text-faint">{TOOL_LABEL[w.tool]}{w.statusLabel ? ` · ${w.statusLabel}` : ""}{w.deleted ? " · deleted" : ""}</span>
+                      </p>
+                      <p className="mt-1 flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
+                        <span>{w.how}</span>
+                        {canEdit && (w.state === "suggested" ? <SuggestionControls taskKey={t.key} workItemId={w.workItemId} /> : <UnlinkControls taskKey={t.key} item={w} />)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted">No work item in Jira, monday.com or GitHub is linked yet.</p>
+              )}
+              {canEdit && t.toolsConnected && <div className="mt-2"><LinkByReference taskKey={t.key} /></div>}
+            </div>
+          )}
           <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1.5 text-body">
             <dt className="text-muted">Repository</dt>
             <dd>{t.repo ?? "—"}</dd>

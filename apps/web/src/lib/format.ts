@@ -1,4 +1,4 @@
-import type { Harness, TaskStatus } from "@ambiently/db";
+import type { Harness, PmsTool, TaskStatus } from "@ambiently/db";
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   planned: "Planned",
@@ -15,6 +15,8 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   cursor: "Cursor",
   other: "Other",
 };
+
+export const TOOL_LABEL: Record<PmsTool, string> = { jira: "Jira", monday: "monday.com", github: "GitHub" };
 
 export const COST_STATE_LABEL = { estimated: "Estimated", reconciled: "Reconciled", final: "Final" } as const;
 

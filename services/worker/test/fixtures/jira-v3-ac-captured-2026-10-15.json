@@ -1,0 +1,2463 @@
+{
+  "tool": "jira",
+  "capturedAt": "2026-10-15T11:40:32.797Z",
+  "apiVersion": "v3-ac",
+  "steps": [
+    {
+      "name": "accessible resources",
+      "request": {
+        "method": "GET",
+        "path": "/oauth/token/accessible-resources"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:40:52 GMT"
+      },
+      "body": [
+        {
+          "id": "00000000-0000-0000-0000-00000000c10d",
+          "url": "https://acme.atlassian.net",
+          "name": "acme",
+          "scopes": [
+            "manage:jira-webhook",
+            "read:jira-user",
+            "read:jira-work",
+            "write:jira-work"
+          ],
+          "avatarUrl": "https://avatar.example/a.png"
+        }
+      ],
+      "note": "which sites the credential reaches, and with which scopes",
+      "ms": 454
+    },
+    {
+      "name": "myself",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/myself"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:53 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "3b05acf80018e244ccff37ed94308a3a",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-1",
+        "accountId": "account-1",
+        "accountType": "app",
+        "emailAddress": "person-1@acme.test",
+        "avatarUrls": {},
+        "displayName": "Ambiently",
+        "active": true,
+        "timeZone": "America/Los_Angeles",
+        "locale": "zh_CN",
+        "groups": {
+          "size": 10,
+          "items": []
+        },
+        "applicationRoles": {
+          "size": 1,
+          "items": []
+        },
+        "expand": "groups,applicationRoles"
+      },
+      "note": "the account the credential acts as; a service account reports accountType app or atlassian",
+      "ms": 455
+    },
+    {
+      "name": "projects",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/search?maxResults=50"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:53 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "b4b40f3e2271482eb09f25ff036cf5f3",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/search?maxResults=50&startAt=0",
+        "maxResults": 50,
+        "startAt": 0,
+        "total": 2,
+        "isLast": true,
+        "values": [
+          {
+            "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/10001",
+            "id": "10001",
+            "key": "AC",
+            "name": "Ambiently capture",
+            "avatarUrls": {},
+            "projectTypeKey": "software",
+            "simplified": false,
+            "style": "classic",
+            "isPrivate": false,
+            "properties": {},
+            "entityId": "18406d30-0a59-4050-aeae-c42bbddffd6f",
+            "uuid": "18406d30-0a59-4050-aeae-c42bbddffd6f"
+          },
+          {
+            "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/10000",
+            "id": "10000",
+            "key": "KAN",
+            "name": "Payments",
+            "avatarUrls": {},
+            "projectTypeKey": "software",
+            "simplified": true,
+            "style": "next-gen",
+            "isPrivate": false,
+            "properties": {},
+            "entityId": "ad6bac09-1b55-4db1-b249-d883d4e0fe89",
+            "uuid": "ad6bac09-1b55-4db1-b249-d883d4e0fe89"
+          }
+        ]
+      },
+      "note": "Browse projects",
+      "ms": 433
+    },
+    {
+      "name": "project",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "using AC (Ambiently capture)",
+      "ms": 0
+    },
+    {
+      "name": "project statuses, account locale",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/AC/statuses"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:54 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "c7e966f3c63a59f6e179e6062f0c965a",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": [
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10007",
+          "id": "10007",
+          "name": "Task",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10008",
+          "id": "10008",
+          "name": "Sub-task",
+          "subtask": true,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10006",
+          "id": "10006",
+          "name": "Story",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10009",
+          "id": "10009",
+          "name": "Bug",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10000",
+          "id": "10000",
+          "name": "Epic",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            }
+          ]
+        }
+      ],
+      "note": "labels as the credential's locale (zh_CN) gives them",
+      "ms": 306
+    },
+    {
+      "name": "project statuses, forced English",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/AC/statuses"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:54 GMT",
+        "ratelimit": "\"jira-burst-based\";r=348;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "101e487b53551e6847948a509d7894f0",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "348"
+      },
+      "body": [
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10007",
+          "id": "10007",
+          "name": "Task",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "This issue is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "In Progress",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10008",
+          "id": "10008",
+          "name": "Sub-task",
+          "subtask": true,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "This issue is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "In Progress",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10006",
+          "id": "10006",
+          "name": "Story",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "This issue is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "In Progress",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10009",
+          "id": "10009",
+          "name": "Bug",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "This issue is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "In Progress",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          ]
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10000",
+          "id": "10000",
+          "name": "Epic",
+          "subtask": false,
+          "statuses": [
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "untranslatedName": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "untranslatedName": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Done",
+              "untranslatedName": "Done",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "This issue is being actively worked on at the moment by the assignee.",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "In Progress",
+              "untranslatedName": "In Progress",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "In Progress"
+              }
+            }
+          ]
+        }
+      ],
+      "note": "with X-Force-Accept-Language, as the adapter would send the org's language",
+      "ms": 401
+    },
+    {
+      "name": "rate limit headers",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "present: ratelimit=\"jira-burst-based\";r=349;t=1, ratelimit-policy=\"jira-burst-based\";q=100;w=1, x-ratelimit-limit=350, x-ratelimit-remaining=349",
+      "ms": 0
+    },
+    {
+      "name": "search",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/search/jql",
+        "body": {
+          "jql": "project = AC ORDER BY created DESC",
+          "maxResults": 5,
+          "fields": [
+            "summary",
+            "status",
+            "assignee",
+            "updated",
+            "project",
+            "labels"
+          ]
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:54 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "4fe92bcef476d822800c20bb15fd6eea",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": {
+        "issues": [],
+        "isLast": true
+      },
+      "note": "the new search endpoint, with the fields the reference copy keeps",
+      "ms": 480
+    },
+    {
+      "name": "createmeta issue types",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/createmeta/AC/issuetypes"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:55 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "2a4be150d9449188948a0f95372f48de",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "startAt": 0,
+        "maxResults": 50,
+        "total": 5,
+        "issueTypes": [
+          {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10000",
+            "id": "10000",
+            "description": "相关缺陷、故事和任务集。",
+            "iconUrl": "https://acme.atlassian.net/images/icons/issuetypes/epic.svg",
+            "name": "长篇故事",
+            "untranslatedName": "Epic",
+            "subtask": false,
+            "hierarchyLevel": 1
+          },
+          {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10006",
+            "id": "10006",
+            "description": "表述为用户目标的功能。",
+            "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10300?size=medium",
+            "name": "故事",
+            "untranslatedName": "Story",
+            "subtask": false,
+            "hierarchyLevel": 0
+          },
+          {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10007",
+            "id": "10007",
+            "description": "特殊的小任务。",
+            "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+            "name": "任务",
+            "untranslatedName": "Task",
+            "subtask": false,
+            "hierarchyLevel": 0
+          },
+          {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10008",
+            "id": "10008",
+            "description": "大任务中的小任务。",
+            "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10316?size=medium",
+            "name": "子任务",
+            "untranslatedName": "Sub-task",
+            "subtask": true,
+            "hierarchyLevel": -1
+          },
+          {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10009",
+            "id": "10009",
+            "description": "问题或错误。",
+            "iconUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/2/universal_avatar/view/type/issuetype/avatar/10303?size=medium",
+            "name": "缺陷",
+            "untranslatedName": "Bug",
+            "subtask": false,
+            "hierarchyLevel": 0
+          }
+        ]
+      },
+      "note": "issue types a create may use",
+      "ms": 391
+    },
+    {
+      "name": "createmeta fields",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/createmeta/AC/issuetypes/10000"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:55 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "33bef6fc99cec5ff866db5af699647ff",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "startAt": 0,
+        "maxResults": 50,
+        "total": 15,
+        "fields": [
+          {
+            "required": false,
+            "schema": {
+              "type": "user",
+              "system": "assignee"
+            },
+            "name": "经办人",
+            "key": "assignee",
+            "autoCompleteUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user/assignable/search?project=AC&query=",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "assignee"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": "attachment",
+              "system": "attachment"
+            },
+            "name": "附件",
+            "key": "attachment",
+            "hasDefaultValue": false,
+            "operations": [
+              "set",
+              "copy"
+            ],
+            "fieldId": "attachment"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": "component",
+              "system": "components"
+            },
+            "name": "组件",
+            "key": "components",
+            "hasDefaultValue": false,
+            "operations": [
+              "add",
+              "set",
+              "remove"
+            ],
+            "allowedValues": [],
+            "fieldId": "components"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "team",
+              "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+              "customId": 10001,
+              "configuration": {
+                "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+              }
+            },
+            "name": "Team",
+            "key": "customfield_10001",
+            "autoCompleteUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/gateway/api/v1/recommendations",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "customfield_10001"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "date",
+              "custom": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+              "customId": 10015
+            },
+            "name": "开始日期",
+            "key": "customfield_10015",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "customfield_10015"
+          },
+          {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "custom": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+              "customId": 10043
+            },
+            "name": "Ambiently required",
+            "key": "customfield_10043",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "customfield_10043"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "system": "description"
+            },
+            "name": "描述",
+            "key": "description",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "description"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "date",
+              "system": "duedate"
+            },
+            "name": "截止日期",
+            "key": "duedate",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "duedate"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": "version",
+              "system": "fixVersions"
+            },
+            "name": "修复版本",
+            "key": "fixVersions",
+            "hasDefaultValue": false,
+            "operations": [
+              "set",
+              "add",
+              "remove"
+            ],
+            "allowedValues": [],
+            "fieldId": "fixVersions"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": "issuelinks",
+              "system": "issuelinks"
+            },
+            "name": "链接的事务",
+            "key": "issuelinks",
+            "autoCompleteUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/picker?currentProjectId=&showSubTaskParent=true&showSubTasks=true&currentIssueKey=null&query=",
+            "hasDefaultValue": false,
+            "operations": [
+              "add",
+              "copy"
+            ],
+            "fieldId": "issuelinks"
+          },
+          {
+            "required": true,
+            "schema": {
+              "type": "issuetype",
+              "system": "issuetype"
+            },
+            "name": "事务类型",
+            "key": "issuetype",
+            "hasDefaultValue": false,
+            "operations": [],
+            "allowedValues": [
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issuetype/10000",
+                "id": "10000",
+                "description": "相关缺陷、故事和任务集。",
+                "iconUrl": "https://acme.atlassian.net/images/icons/issuetypes/epic.svg",
+                "name": "长篇故事",
+                "subtask": false,
+                "hierarchyLevel": 1
+              }
+            ],
+            "fieldId": "issuetype"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": "string",
+              "system": "labels"
+            },
+            "name": "标签",
+            "key": "labels",
+            "autoCompleteUrl": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/1.0/labels/suggest?query=",
+            "hasDefaultValue": false,
+            "operations": [
+              "add",
+              "set",
+              "remove"
+            ],
+            "fieldId": "labels"
+          },
+          {
+            "required": false,
+            "schema": {
+              "type": "priority",
+              "system": "priority"
+            },
+            "name": "优先级",
+            "key": "priority",
+            "hasDefaultValue": true,
+            "operations": [
+              "set"
+            ],
+            "allowedValues": [
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/1",
+                "iconUrl": "https://acme.atlassian.net/images/icons/priorities/highest_new.svg",
+                "name": "Highest",
+                "id": "1"
+              },
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/2",
+                "iconUrl": "https://acme.atlassian.net/images/icons/priorities/high_new.svg",
+                "name": "High",
+                "id": "2"
+              },
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/3",
+                "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+                "name": "Medium",
+                "id": "3"
+              },
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/4",
+                "iconUrl": "https://acme.atlassian.net/images/icons/priorities/low_new.svg",
+                "name": "Low",
+                "id": "4"
+              },
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/5",
+                "iconUrl": "https://acme.atlassian.net/images/icons/priorities/lowest_new.svg",
+                "name": "Lowest",
+                "id": "5"
+              }
+            ],
+            "defaultValue": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/priority/3",
+              "iconUrl": "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "fieldId": "priority"
+          },
+          {
+            "required": true,
+            "schema": {
+              "type": "project",
+              "system": "project"
+            },
+            "name": "项目",
+            "key": "project",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "allowedValues": [
+              {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/10001",
+                "id": "10001",
+                "key": "AC",
+                "name": "Ambiently capture",
+                "projectTypeKey": "software",
+                "simplified": false,
+                "avatarUrls": {}
+              }
+            ],
+            "fieldId": "project"
+          },
+          {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "system": "summary"
+            },
+            "name": "摘要",
+            "key": "summary",
+            "hasDefaultValue": false,
+            "operations": [
+              "set"
+            ],
+            "fieldId": "summary"
+          }
+        ]
+      },
+      "note": "which fields the project requires on create; anything beyond summary and type would need a default",
+      "ms": 492
+    },
+    {
+      "name": "required fields",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "beyond summary: customfield_10043 (Ambiently required, string)",
+      "ms": 0
+    },
+    {
+      "name": "create issue",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue",
+        "body": {
+          "fields": {
+            "project": {
+              "id": "10001"
+            },
+            "issuetype": {
+              "id": "10000"
+            },
+            "summary": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z",
+            "labels": [
+              "ambiently-capture"
+            ],
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Created by Ambiently's stage 1 capture; safe to delete."
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "status": 400,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:56 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "f81f770a27449f5df2a6d5ffd9fd01f0",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": {
+        "errorMessages": [
+          "Ambiently required: Ambiently required 是必需的。"
+        ],
+        "errors": {
+          "customfield_10043": "Ambiently required 是必需的。"
+        }
+      },
+      "note": "Create issues, with ADF in the description and the ambiently label as the marker",
+      "ms": 281
+    },
+    {
+      "name": "required field defaults",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "refused without customfield_10043; trying again with a default for each",
+      "ms": 0
+    },
+    {
+      "name": "create issue with defaults",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue",
+        "body": {
+          "fields": {
+            "project": {
+              "id": "10001"
+            },
+            "issuetype": {
+              "id": "10000"
+            },
+            "summary": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z",
+            "labels": [
+              "ambiently-capture"
+            ],
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Created by Ambiently's stage 1 capture; safe to delete."
+                    }
+                  ]
+                }
+              ]
+            },
+            "customfield_10043": "Ambiently capture default"
+          }
+        }
+      },
+      "status": 201,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:57 GMT",
+        "ratelimit": "\"jira-burst-based\";r=198;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "d70274712acacf04e4b620ce42e341e1",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "198"
+      },
+      "body": {
+        "id": "10006",
+        "key": "AC-1",
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/10006"
+      },
+      "note": "with the defaults push mode would ask for when switched on",
+      "ms": 929
+    },
+    {
+      "name": "read issue",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1?fields=summary,status,assignee,updated,project,labels"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:57 GMT",
+        "ratelimit": "\"jira-burst-based\";r=399;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=150;w=1",
+        "x-arequestid": "b6b36fd5891f6078274fc9ee3a056aa7",
+        "x-ratelimit-limit": "400",
+        "x-ratelimit-remaining": "399"
+      },
+      "body": {
+        "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+        "id": "10006",
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/10006",
+        "key": "AC-1",
+        "fields": {
+          "summary": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z",
+          "project": {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/10001",
+            "id": "10001",
+            "key": "AC",
+            "name": "Ambiently capture",
+            "projectTypeKey": "software",
+            "simplified": false,
+            "avatarUrls": {}
+          },
+          "assignee": null,
+          "updated": "2026-10-15T04:40:56.618-0700",
+          "status": {
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+            "description": "",
+            "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+            "name": "Backlog",
+            "id": "10006",
+            "statusCategory": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+              "id": 2,
+              "key": "new",
+              "colorName": "blue-gray",
+              "name": "To Do"
+            }
+          },
+          "labels": [
+            "ambiently-capture"
+          ]
+        }
+      },
+      "note": "the fields the reference copy keeps, labels in English",
+      "ms": 421
+    },
+    {
+      "name": "search after create",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/search/jql",
+        "body": {
+          "jql": "project = AC AND labels = ambiently-capture",
+          "maxResults": 5,
+          "fields": [
+            "summary",
+            "status",
+            "assignee",
+            "updated",
+            "project",
+            "labels"
+          ],
+          "reconcileIssues": [
+            10006
+          ]
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:57 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "5f4c835acaa9f53f4da4f76c3f16a2cb",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": {
+        "issues": [
+          {
+            "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+            "id": "10006",
+            "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/10006",
+            "key": "AC-1",
+            "fields": {
+              "summary": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z",
+              "project": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/project/10001",
+                "id": "10001",
+                "key": "AC",
+                "name": "Ambiently capture",
+                "projectTypeKey": "software",
+                "simplified": false,
+                "avatarUrls": {}
+              },
+              "assignee": null,
+              "updated": "2026-10-15T04:40:56.618-0700",
+              "status": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+                "description": "",
+                "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+                "name": "Backlog",
+                "id": "10006",
+                "statusCategory": {
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                  "id": 2,
+                  "key": "new",
+                  "colorName": "blue-gray",
+                  "name": "待办"
+                }
+              },
+              "labels": [
+                "ambiently-capture"
+              ]
+            }
+          }
+        ],
+        "isLast": true
+      },
+      "note": "with reconcileIssues, a search sees the issue just written",
+      "ms": 393
+    },
+    {
+      "name": "transitions",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/transitions"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:58 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "9e4b066b9654eaa75a486a4ed120a6fa",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "expand": "transitions",
+        "transitions": [
+          {
+            "id": "11",
+            "name": "待办事项列表",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "21",
+            "name": "Selected for Development",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "31",
+            "name": "正在进行",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "41",
+            "name": "完成",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          }
+        ]
+      },
+      "note": "the workflow's transitions, each with its target status category",
+      "ms": 334
+    },
+    {
+      "name": "transition to In Progress",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/transitions",
+        "body": {
+          "transition": {
+            "id": "31"
+          }
+        }
+      },
+      "status": 204,
+      "headers": {
+        "content-type": "text/html;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:58 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "6895f757128192f6d8ad02582784f079",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": null,
+      "note": "into 正在进行 (category indeterminate)",
+      "ms": 520
+    },
+    {
+      "name": "transitions after",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/transitions"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:59 GMT",
+        "ratelimit": "\"jira-burst-based\";r=348;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "4dcf59e14b9cd7fadd2c637210b4bf75",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "348"
+      },
+      "body": {
+        "expand": "transitions",
+        "transitions": [
+          {
+            "id": "11",
+            "name": "待办事项列表",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10006",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Backlog",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "21",
+            "name": "Selected for Development",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10004",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "id": "10004",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "待办"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "31",
+            "name": "正在进行",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/3",
+              "description": "此工作项正由经办人积极处理。",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/inprogress.png",
+              "name": "正在进行",
+              "id": "3",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/4",
+                "id": 4,
+                "key": "indeterminate",
+                "colorName": "yellow",
+                "name": "正在进行"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          },
+          {
+            "id": "41",
+            "name": "完成",
+            "to": {
+              "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/status/10005",
+              "description": "",
+              "iconUrl": "https://acme.atlassian.net/images/icons/statuses/generic.png",
+              "name": "已完成",
+              "id": "10005",
+              "statusCategory": {
+                "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "完成"
+              }
+            },
+            "hasScreen": false,
+            "isGlobal": true,
+            "isInitial": false,
+            "isAvailable": true,
+            "isConditional": false,
+            "isLooped": false
+          }
+        ]
+      },
+      "ms": 257
+    },
+    {
+      "name": "transition to Done",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/transitions",
+        "body": {
+          "transition": {
+            "id": "41"
+          }
+        }
+      },
+      "status": 204,
+      "headers": {
+        "content-type": "text/html;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:40:59 GMT",
+        "ratelimit": "\"jira-burst-based\";r=198;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "7b8be2081b6ec1f3a84f83bf273d9e6a",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "198"
+      },
+      "body": null,
+      "note": "into 已完成 (category done)",
+      "ms": 691
+    },
+    {
+      "name": "edit summary",
+      "request": {
+        "method": "PUT",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1",
+        "body": {
+          "fields": {
+            "summary": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z (renamed)"
+          }
+        }
+      },
+      "status": 204,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:00 GMT",
+        "ratelimit": "\"jira-burst-based\";r=299;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=50;w=1",
+        "x-arequestid": "7938f6dda2b8696d300c4c7b709f57c4",
+        "x-ratelimit-limit": "300",
+        "x-ratelimit-remaining": "299"
+      },
+      "body": null,
+      "note": "Edit issues",
+      "ms": 533
+    },
+    {
+      "name": "changelog",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/changelog/bulkfetch",
+        "body": {
+          "issueIdsOrKeys": [
+            "AC-1"
+          ],
+          "fieldIds": [
+            "status",
+            "summary"
+          ],
+          "maxResults": 50
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:00 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "e372216c47d86bb4e9ebf6f81773b636",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": {
+        "issueChangeLogs": [
+          {
+            "issueId": "10006",
+            "changeHistories": [
+              {
+                "id": "10041",
+                "author": {
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "accountId": "account-1",
+                  "emailAddress": "person-1@acme.test",
+                  "avatarUrls": {},
+                  "displayName": "Ambiently",
+                  "active": true,
+                  "timeZone": "America/Los_Angeles",
+                  "accountType": "app"
+                },
+                "created": 1792064460032,
+                "items": [
+                  {
+                    "field": "summary",
+                    "fieldtype": "jira",
+                    "fieldId": "summary",
+                    "fromString": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z",
+                    "toString": "Ambiently stage 1 capture 2026-10-15T11:40:32.797Z (renamed)"
+                  }
+                ]
+              },
+              {
+                "id": "10040",
+                "author": {
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "accountId": "account-1",
+                  "emailAddress": "person-1@acme.test",
+                  "avatarUrls": {},
+                  "displayName": "Ambiently",
+                  "active": true,
+                  "timeZone": "America/Los_Angeles",
+                  "accountType": "app"
+                },
+                "created": 1792064459475,
+                "items": [
+                  {
+                    "field": "status",
+                    "fieldtype": "jira",
+                    "fieldId": "status",
+                    "from": "3",
+                    "fromString": "In Progress",
+                    "to": "10005",
+                    "toString": "Done"
+                  }
+                ]
+              },
+              {
+                "id": "10039",
+                "author": {
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "accountId": "account-1",
+                  "emailAddress": "person-1@acme.test",
+                  "avatarUrls": {},
+                  "displayName": "Ambiently",
+                  "active": true,
+                  "timeZone": "America/Los_Angeles",
+                  "accountType": "app"
+                },
+                "created": 1792064458510,
+                "items": [
+                  {
+                    "field": "status",
+                    "fieldtype": "jira",
+                    "fieldId": "status",
+                    "from": "10006",
+                    "fromString": "Backlog",
+                    "to": "3",
+                    "toString": "In Progress"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "note": "history of the fields the locks watch",
+      "ms": 395
+    },
+    {
+      "name": "remote link create",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink",
+        "body": {
+          "globalId": "ambiently:work-item:capture-1792064440996",
+          "application": {
+            "type": "com.ambiently",
+            "name": "Ambiently"
+          },
+          "relationship": "tracked by",
+          "object": {
+            "url": "https://ambiently.example/work-items/capture",
+            "title": "Ambiently",
+            "summary": "1 agent task · 12K tokens · $0.04 estimated",
+            "icon": {
+              "url16x16": "https://ambiently.example/icon16.png",
+              "title": "Ambiently"
+            }
+          }
+        }
+      },
+      "status": 201,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:01 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "cec36bea4e720a15a0e7d303a570450f",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": {
+        "id": 10005,
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink/10005"
+      },
+      "note": "Link issues; needs issue linking on in the site",
+      "ms": 383
+    },
+    {
+      "name": "remote link read",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink?globalId=ambiently%3Awork-item%3Acapture-1792064440996"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:01 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "97ac01f6ae748e98d78252c515852c2b",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "id": 10005,
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink/10005",
+        "globalId": "ambiently:work-item:capture-1792064440996",
+        "application": {
+          "type": "com.ambiently",
+          "name": "Ambiently"
+        },
+        "relationship": "tracked by",
+        "object": {
+          "url": "https://ambiently.example/work-items/capture",
+          "title": "Ambiently",
+          "summary": "1 agent task · 12K tokens · $0.04 estimated",
+          "icon": {
+            "url16x16": "https://ambiently.example/icon16.png",
+            "title": "Ambiently"
+          },
+          "status": {
+            "icon": {}
+          }
+        }
+      },
+      "note": "read back by globalId, as the nightly drift check does",
+      "ms": 259
+    },
+    {
+      "name": "remote link update",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink",
+        "body": {
+          "globalId": "ambiently:work-item:capture-1792064440996",
+          "application": {
+            "type": "com.ambiently",
+            "name": "Ambiently"
+          },
+          "relationship": "tracked by",
+          "object": {
+            "url": "https://ambiently.example/work-items/capture",
+            "title": "Ambiently",
+            "summary": "2 agent tasks · 40K tokens · $0.11 estimated",
+            "icon": {
+              "url16x16": "https://ambiently.example/icon16.png",
+              "title": "Ambiently"
+            }
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:01 GMT",
+        "ratelimit": "\"jira-burst-based\";r=198;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "861f9f9d6628dc0d9479a5d20cbb7e42",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "198"
+      },
+      "body": {
+        "id": 10005,
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink/10005"
+      },
+      "note": "the same globalId updates in place: one idempotent call per refresh",
+      "ms": 528
+    },
+    {
+      "name": "remote link after update",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink?globalId=ambiently%3Awork-item%3Acapture-1792064440996"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:02 GMT",
+        "ratelimit": "\"jira-burst-based\";r=348;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "7caf3d1838419562b10a38bb19839277",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "348"
+      },
+      "body": {
+        "id": 10005,
+        "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink/10005",
+        "globalId": "ambiently:work-item:capture-1792064440996",
+        "application": {
+          "type": "com.ambiently",
+          "name": "Ambiently"
+        },
+        "relationship": "tracked by",
+        "object": {
+          "url": "https://ambiently.example/work-items/capture",
+          "title": "Ambiently",
+          "summary": "2 agent tasks · 40K tokens · $0.11 estimated",
+          "icon": {
+            "url16x16": "https://ambiently.example/icon16.png",
+            "title": "Ambiently"
+          },
+          "status": {
+            "icon": {}
+          }
+        }
+      },
+      "ms": 208
+    },
+    {
+      "name": "remote link delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/remotelink?globalId=ambiently%3Awork-item%3Acapture-1792064440996"
+      },
+      "status": 204,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:02 GMT",
+        "ratelimit": "\"jira-burst-based\";r=399;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=50;w=1",
+        "x-arequestid": "8b3039453302585ad31a813f7f571670",
+        "x-ratelimit-limit": "400",
+        "x-ratelimit-remaining": "399"
+      },
+      "body": null,
+      "note": "what disconnecting does",
+      "ms": 695
+    },
+    {
+      "name": "issue property set",
+      "request": {
+        "method": "PUT",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/properties/ambiently",
+        "body": {
+          "tasks": 1,
+          "tokens": 12000,
+          "cost": 0.04
+        }
+      },
+      "status": 201,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:03 GMT",
+        "ratelimit": "\"jira-burst-based\";r=299;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=50;w=1",
+        "x-arequestid": "8065636b8243fa55e57d0e673be5a00c",
+        "x-ratelimit-limit": "300",
+        "x-ratelimit-remaining": "299"
+      },
+      "body": null,
+      "note": "hidden per-issue data",
+      "ms": 301
+    },
+    {
+      "name": "issue property get",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/properties/ambiently"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:03 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "a25e648bce158bad8f43944e8d77abea",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": {
+        "key": "ambiently",
+        "value": {
+          "tasks": 1,
+          "tokens": 12000,
+          "cost": 0.04
+        }
+      },
+      "ms": 247
+    },
+    {
+      "name": "issue property delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1/properties/ambiently"
+      },
+      "status": 204,
+      "headers": {
+        "content-type": "text/html;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:03 GMT",
+        "ratelimit": "\"jira-burst-based\";r=399;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=50;w=1",
+        "x-arequestid": "805fab570b592aa6cb4efbfcc0a72104",
+        "x-ratelimit-limit": "400",
+        "x-ratelimit-remaining": "399"
+      },
+      "body": null,
+      "ms": 271
+    },
+    {
+      "name": "register dynamic webhook",
+      "request": {
+        "method": "POST",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/webhook",
+        "body": {
+          "url": "https://ambiently.example/api/v1/integrations/capture",
+          "webhooks": [
+            {
+              "jqlFilter": "project = AC",
+              "events": [
+                "jira:issue_created",
+                "jira:issue_updated",
+                "jira:issue_deleted"
+              ]
+            }
+          ]
+        }
+      },
+      "status": 500,
+      "headers": {
+        "content-type": "text/html;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:04 GMT",
+        "ratelimit": "\"jira-burst-based\";r=199;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "d920449550c8250c7315c5e9ffdbd181",
+        "x-ratelimit-limit": "200",
+        "x-ratelimit-remaining": "199"
+      },
+      "body": null,
+      "note": "if accepted, the design can register webhooks itself; if refused, the admin webhook stands",
+      "ms": 459
+    },
+    {
+      "name": "list dynamic webhooks",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/webhook"
+      },
+      "status": 500,
+      "headers": {
+        "content-type": "text/html;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:04 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "4d3cf89665ccf8829e2931d26cdb1986",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": null,
+      "ms": 287
+    },
+    {
+      "name": "users",
+      "request": {
+        "method": "GET",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/users/search?maxResults=50"
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:04 GMT",
+        "ratelimit": "\"jira-burst-based\";r=349;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=100;w=1",
+        "x-arequestid": "105d72425ac6fc61eb95a6362dc9de86",
+        "x-ratelimit-limit": "350",
+        "x-ratelimit-remaining": "349"
+      },
+      "body": [
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-2",
+          "accountId": "account-2",
+          "accountType": "atlassian",
+          "avatarUrls": {},
+          "displayName": "Person 1",
+          "active": true,
+          "locale": "en_US"
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-3",
+          "accountId": "account-3",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Automation for Change Management",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-1",
+          "accountId": "account-1",
+          "accountType": "app",
+          "appType": "service",
+          "emailAddress": "person-1@acme.test",
+          "avatarUrls": {},
+          "displayName": "Ambiently",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-4",
+          "accountId": "account-4",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Automation for Incident Management",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-5",
+          "accountId": "account-5",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Automation for Jira",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-6",
+          "accountId": "account-6",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Jira Outlook",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-7",
+          "accountId": "account-7",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Atlassian Assist",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-8",
+          "accountId": "account-8",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Microsoft Teams for Jira Cloud",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-9",
+          "accountId": "account-9",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Slack",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-10",
+          "accountId": "account-10",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Jira Service Management Widget",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-11",
+          "accountId": "account-11",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "System",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-12",
+          "accountId": "account-12",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Statuspage for Jira",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-13",
+          "accountId": "account-13",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Jira Spreadsheets",
+          "active": true
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-14",
+          "accountId": "account-14",
+          "accountType": "app",
+          "avatarUrls": {},
+          "displayName": "Atlas for Jira Cloud",
+          "active": true
+        }
+      ],
+      "note": "active accounts and whether emailAddress is visible; a service account should be among them with accountType app, or absent",
+      "ms": 205
+    },
+    {
+      "name": "delete issue",
+      "request": {
+        "method": "DELETE",
+        "path": "/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/issue/AC-1"
+      },
+      "status": 403,
+      "headers": {
+        "content-type": "application/json;charset=UTF-8",
+        "date": "Thu, 15 Oct 2026 11:41:04 GMT",
+        "ratelimit": "\"jira-burst-based\";r=399;t=1",
+        "ratelimit-policy": "\"jira-burst-based\";q=50;w=1",
+        "x-arequestid": "b447ad1162b9848a858100fd88d0be34",
+        "x-ratelimit-limit": "400",
+        "x-ratelimit-remaining": "399"
+      },
+      "body": {
+        "errorMessages": [
+          "您没有删除此项目事务的权限。"
+        ],
+        "errors": {}
+      },
+      "note": "Delete issues; a 403 here means the credential lacks it and the issue stays, labeled",
+      "ms": 329
+    }
+  ]
+}

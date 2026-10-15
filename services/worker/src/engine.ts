@@ -37,7 +37,9 @@ import { advance, newTurnPrompt, type Advance } from "./turns";
 const SUMMARY_DEBOUNCE_MS = 60 * 1000;
 const SUMMARY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 export const PROMPT_LIMIT = 8000;
-const OVERHEAD_KINDS: readonly string[] = ["summarizer", "segmenter", "planning"] satisfies OverheadKind[];
+const OVERHEAD_KINDS: readonly string[] = ["summarizer", "segmenter", "planning", "associate"] satisfies OverheadKind[];
+/** How long after new work the association step looks at a task for work items to link (integrations/associate.ts). */
+export const ASSOCIATION_DEBOUNCE_MS = 30 * 1000;
 
 export interface ProcessDeps {
   /** Where durable payloads go. Without one, bodies are parsed and discarded. */
@@ -357,7 +359,13 @@ export async function updateTask(tx: Tx, s: SessionRow, at: Date, current: TaskR
 
   const earliest = current.lastSummarizedAt ? current.lastSummarizedAt.getTime() + SUMMARY_MIN_INTERVAL_MS : 0;
   const due = statusChanged ? at : new Date(Math.max(at.getTime() + SUMMARY_DEBOUNCE_MS, earliest));
-  await tx.update(task).set({ summaryDueAt: due }).where(eq(task.id, current.id));
+  // The association step (spec/pms-integration.md) runs outside this transaction, once the work has settled a moment.
+  // The earlier due time wins: a busy task is looked at once, not once per call, and work that arrives
+  // while the step holds the task moves its due time off the step's claim, so the step looks again.
+  await tx
+    .update(task)
+    .set({ summaryDueAt: due, associationDueAt: sql`least(${task.associationDueAt}, ${new Date(at.getTime() + ASSOCIATION_DEBOUNCE_MS).toISOString()}::timestamptz)` })
+    .where(eq(task.id, current.id));
   await notifyTask(tx, { orgId: current.orgId, teamId: current.teamId, taskId: current.id });
 }
 

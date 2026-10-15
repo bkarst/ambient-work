@@ -7,6 +7,7 @@
     "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "start": "tsx --env-file-if-exists=../../.env src/main.ts",
     "replay": "tsx --env-file-if-exists=../../.env src/replay/cli.ts",
+    "capture": "tsx --env-file-if-exists=../../.env test/capture/run.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -28,6 +29,9 @@
     "./attribution": "./src/attribution.ts",
     "./redact": "./src/redact.ts",
     "./status": "./src/status.ts",
-    "./storable": "./src/storable.ts"
+    "./storable": "./src/storable.ts",
+    "./integrations": "./src/integrations/index.ts",
+    "./payload-crypto": "./src/payload-crypto.ts",
+    "./repos": "./src/repos.ts"
   }
 }

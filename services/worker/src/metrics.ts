@@ -2,7 +2,7 @@
 // dead-lettered records, summarizer latency and spend. The text format is simple enough to write
 // by hand, so there is no client library behind this.
 import { createServer, type Server } from "node:http";
-import { org, task, type Db } from "@ambiently/db";
+import { org, pmsConnection, pmsEvent, task, type Db } from "@ambiently/db";
 import { and, eq, isNotNull, lte, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
@@ -52,6 +52,15 @@ export const metrics = {
   summaryCost: counter("ambient_summarizer_cost_dollars_total", "What the summarizer cost, as the proxy priced it."),
   retention: counter("ambient_retention_removed_total", "What the retention sweep removed, by kind."),
   hookEvents: counter("ambient_hook_events_total", "Hook events from sessions the router never sees, by what became of them."),
+  // Project management and GitHub integrations (spec/pms-integration.md § Operations).
+  pmsRequests: counter("ambient_pms_requests_total", "Calls to a tool's API, by tool and outcome."),
+  pmsEvents: counter("ambient_pms_events_total", "Deliveries and polled changes from the tools, by tool and outcome."),
+  associations: counter("ambient_associations_total", "Links and suggestions between tasks and work items, by tool, method and outcome."),
+  associateModel: counter("ambient_associate_model_requests_total", "Questions to the product's model about which work item a task is, by outcome (match, none, invalid, error)."),
+  linkWrites: counter("ambient_pms_link_writes_total", "Writes of Ambiently's link into a tool, by tool and outcome."),
+  pmsBudget: gauge("ambient_pms_budget_remaining", "What a tool says is left of its rate budget, by tool."),
+  pmsOldestEvent: gauge("ambient_pms_oldest_event_seconds", "Age of the oldest tool event not yet handled."),
+  pmsConnections: gauge("ambient_pms_connections", "Connections to tools, by tool and state."),
   streamLength: gauge("ambient_stream_length", "Call records on the stream, processed or not."),
   streamWaiting: gauge("ambient_stream_waiting", "Call records not yet processed: undelivered plus delivered and unacknowledged."),
   streamLag: gauge("ambient_stream_oldest_waiting_seconds", "Age of the oldest call record not yet processed."),
@@ -100,6 +109,10 @@ export async function collectDatabase(db: Db, now = new Date()): Promise<void> {
     .where(and(isNotNull(task.summaryDueAt), lte(task.summaryDueAt, now)));
   metrics.summariesDue.set(due.n);
   metrics.killSwitch.set(await db.$count(org, eq(org.killSwitch, true)));
+  const [oldest] = await db.select({ at: sql<string | null>`min(${pmsEvent.receivedAt})` }).from(pmsEvent);
+  metrics.pmsOldestEvent.set(oldest?.at ? Math.max(0, (now.getTime() - new Date(oldest.at).getTime()) / 1000) : 0);
+  const connections = await db.select({ tool: pmsConnection.tool, state: pmsConnection.state, n: sql<number>`count(*)::int` }).from(pmsConnection).groupBy(pmsConnection.tool, pmsConnection.state);
+  for (const c of connections) metrics.pmsConnections.set(c.n, { tool: c.tool, state: c.state });
 }
 
 /** Serves /metrics. `collect` refreshes the gauges before each scrape; if it fails the counters are still served. */

@@ -89,12 +89,24 @@ function succeeded(result: ToolResult): boolean | null {
 }
 
 const REPO = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?(?=[\s/]|$)/;
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/;
+/**
+ * A GitHub MCP tool that opens a pull request, as Claude Code (`mcp__github__create_pull_request`)
+ * or another harness names it. Only a tool that creates one counts: tools that read pull requests
+ * print the same URLs and prove nothing (spec/github-integration.md § What Ambiently already sees).
+ */
+const PR_CREATE_TOOL = /(?:^|__|\.)create_pull_request$/;
 // What git and gh print when the step worked, for results that carry no exit code.
 const SWITCHED = /^Switched to (?:a new )?branch /m;
 const PUSHED_REF = /^(?!\s*!).*\s->\s+(\S+)/m;
 const PUSH_REFUSED = /^\s*! \[|^(?:error|fatal): /m;
 const MERGED = /\bmerged\b/i;
+
+/** A pull request's URL and number, from whatever printed them. */
+function pullRequestIn(text: string): { url: string; number: number } | null {
+  const m = PR_URL.exec(text);
+  return m ? { url: m[0], number: Number(m[1]) } : null;
+}
 
 /** Whether a command line works somewhere other than the directory it started in. */
 export function leavesDirectory(command: string): boolean {
@@ -133,6 +145,13 @@ export function extractSignals(all: Msg[], fresh: Msg[], rules: CommandRules): E
       if (EDIT_TOOLS.has(call.name)) {
         out.hasWork = true;
         if (ok !== false) add(call.id, "edit", true, { files: editedPaths(call), tool: call.name });
+        continue;
+      }
+      if (PR_CREATE_TOOL.test(call.name)) {
+        // The tool's result is the pull request GitHub returned, URL included.
+        out.hasWork = true;
+        const pr = ok !== false ? pullRequestIn(result.output) : null;
+        if (pr) add(call.id, "pr_opened", true, { tool: call.name, ...pr });
         continue;
       }
       if (!SHELL_TOOLS.has(call.name)) continue;
@@ -185,11 +204,17 @@ export function extractSignals(all: Msg[], fresh: Msg[], rules: CommandRules): E
         if (exited || ref) add(call.id, "push", true, { command: cmd, branch: ref?.[1] ?? /->\s+(\S+)/.exec(result.output)?.[1] ?? null });
       }
       if (facts.prCreate) {
-        const url = PR_URL.exec(result.output)?.[0];
-        if (url) add(call.id, "pr_opened", true, { command: cmd, url });
+        const pr = pullRequestIn(result.output);
+        if (pr) add(call.id, "pr_opened", true, { command: cmd, ...pr });
       }
-      if (facts.prMerge && (exited || MERGED.test(result.output)))
-        add(call.id, "pr_merged", true, { command: cmd, url: PR_URL.exec(`${command}\n${result.output}`)?.[0] ?? null });
+      if (facts.prMerge && (exited || MERGED.test(result.output))) {
+        // `gh pr merge 481` names the pull request by number and prints no URL; the number is kept
+        // so GitHub can find it from the session's repository.
+        const pr = pullRequestIn(`${command}\n${result.output}`);
+        const numbered = /\bgh\s+pr\s+merge\s+(\d+)\b/.exec(command)?.[1] ?? /#(\d+)\b/.exec(result.output)?.[1];
+        const number = pr?.number ?? (numbered ? Number(numbered) : null);
+        add(call.id, "pr_merged", true, { command: cmd, url: pr?.url ?? null, number });
+      }
       if (facts.deploy && exited) add(call.id, "deploy", true, { command: cmd });
     }
   }

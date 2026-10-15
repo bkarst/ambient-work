@@ -116,7 +116,7 @@ export async function runConsumer(db: Db, redis: Redis, opts: RunOptions = {}): 
     stream: opts.stream ?? DEFAULT_STREAM,
     consumer: opts.consumer ?? `worker-${process.pid}`,
     stats: { processed: 0, duplicates: 0, failed: 0, dead: 0 },
-    storage: opts.storage ?? { pointers: new Pointers(), vault: null },
+    storage: opts.storage ?? { pointers: new Pointers(), vault: null, keys: null },
   };
   await ensureGroup(redis, run.stream);
 

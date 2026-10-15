@@ -142,5 +142,20 @@ export function planUser(): CallRecord[] {
   return s.records;
 }
 
-export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, averageFix, unattributed, planUser };
+/**
+ * A branch named after a Jira issue whose key an Ambiently task also has (spec/pms-integration.md
+ * § Scenarios to add). With Jira project PAY connected, PAY-1 is Jira's: a new automatic task opens
+ * and the planned card PAY-1 is untouched. With nothing connected the branch links to PAY-1, as any
+ * key does.
+ */
+export function jiraKeyCollision(): CallRecord[] {
+  const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-7777-4c0a-9d6e-000000000007", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: PAYMENTS, branch: "pay-1-fix-receipt-rounding" });
+  s.prompt("Receipts round half-cents down. Fix the rounding in src/billing/receipt.py so totals match the invoice, then run the billing tests.")
+    .agent("", [read("src/billing/receipt.py"), edit("src/billing/receipt.py")])
+    .agent("", [bash("pytest tests/billing -q", "18 passed in 1.30s")])
+    .agent("Receipts now round half up, as invoices do, and the billing tests pass.");
+  return s.records;
+}
+
+export const SCENARIOS = { flakyLoginTest, flakyLoginDeploy, plannedRateLimit, question, orderHistory, webhookRetry, averageFix, unattributed, planUser, jiraKeyCollision };
 export type ScenarioName = keyof typeof SCENARIOS;

@@ -1,7 +1,7 @@
 // Read side of Settings (spec § Dashboard experience, Settings; § Orgs, teams and access control).
 // Like lib/queries.ts, every function takes the viewer and returns only what they may administer.
 import "server-only";
-import { auditLog, call, membership, session, task, team, teamRepo, user } from "@ambiently/db";
+import { auditLog, call, membership, pmsConnection, pmsContainer, projectContainer, session, task, team, teamRepo, user } from "@ambiently/db";
 import { isMappable } from "@ambiently/worker/attribution";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "./db";
@@ -54,7 +54,26 @@ export async function teamSettings(v: Viewer, prefix: string) {
   ]);
   const mapped = new Set((await db.select({ repo: teamRepo.repo }).from(teamRepo).where(eq(teamRepo.orgId, v.orgId))).map((r) => r.repo));
   const inTeam = new Set(members.map((m) => m.userId));
+  // Each repository's ties to Jira projects, monday.com boards and GitHub repositories (spec/pms-integration.md § Tying a repository).
+  const ties = repos.length
+    ? await db
+        .select({ id: projectContainer.id, repo: projectContainer.repo, containerId: projectContainer.containerId, source: projectContainer.source, state: projectContainer.state, pushTarget: projectContainer.pushTarget, name: pmsContainer.name, key: pmsContainer.key, tool: pmsConnection.tool })
+        .from(projectContainer)
+        .innerJoin(pmsContainer, eq(pmsContainer.id, projectContainer.containerId))
+        .innerJoin(pmsConnection, eq(pmsConnection.id, pmsContainer.connectionId))
+        .where(and(eq(projectContainer.orgId, v.orgId), inArray(projectContainer.repo, repos.map((r) => r.repo))))
+        .orderBy(asc(projectContainer.repo), desc(projectContainer.state), asc(pmsContainer.name))
+    : [];
+  const containers = await db
+    .select({ id: pmsContainer.id, name: pmsContainer.name, key: pmsContainer.key, tool: pmsConnection.tool })
+    .from(pmsContainer)
+    .innerJoin(pmsConnection, eq(pmsConnection.id, pmsContainer.connectionId))
+    .where(and(eq(pmsContainer.orgId, v.orgId), eq(pmsContainer.state, "ok")))
+    .orderBy(asc(pmsConnection.tool), asc(pmsContainer.name));
   return {
+    ties: repos.map((r) => ({ repo: r.repo, containers: ties.filter((x) => x.repo === r.repo) })),
+    /** Every connected project, board and repository a tie can be made to. */
+    containers,
     id: t.id,
     name: t.name,
     keyPrefix: t.keyPrefix,

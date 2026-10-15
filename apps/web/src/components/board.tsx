@@ -32,9 +32,10 @@ function Card({ task, href, onDragStart, onDragEnd }: { task: CardTask; href: st
         <p className="mt-1 line-clamp-2 text-body font-medium text-ink">{task.title}</p>
         {task.description && <p className="mt-0.5 line-clamp-2 text-meta text-muted">{task.description}</p>}
 
-        {(task.chip || task.flags.untested || task.flags.partialTests || task.hasSuggestion || task.priority || task.type === "question") && (
+        {(task.chip || task.workItem || task.flags.untested || task.flags.partialTests || task.hasSuggestion || task.priority || task.type === "question") && (
           <div className="mt-2 flex flex-wrap gap-1">
             {task.priority && <Chip>{task.priority}</Chip>}
+            {task.workItem && <Chip>{task.workItem}</Chip>}
             {task.chip && <Chip>{task.chip}</Chip>}
             {task.flags.untested && <Chip>Untested</Chip>}
             {task.flags.partialTests && <Chip>Partial tests</Chip>}

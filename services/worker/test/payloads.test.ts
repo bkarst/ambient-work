@@ -232,7 +232,7 @@ describe("the vault, the engine and retention", () => {
     await db.insert(hookEvent).values({ orgId: dana.orgId, userId: dana.id, harness: "claude_code", externalSessionId: "s-rc", kind: "prompt", eventId: "e-1", data: { prompt: "Fix it" }, at: new Date() });
 
     // A day short of the 30-day default: nothing goes.
-    expect(await sweepRetention(db, vault, new Date(Date.now() + 29 * DAY))).toEqual({ payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0, hookEvents: 0 });
+    expect(await sweepRetention(db, vault, new Date(Date.now() + 29 * DAY))).toEqual({ payloadObjects: 0, stagedObjects: 0, turnsCleared: 0, callsDeleted: 0, hookEvents: 0, pmsEvents: 0 });
     expect(await files()).toHaveLength(records.length);
 
     const month = await sweepRetention(db, vault, new Date(Date.now() + 32 * DAY));

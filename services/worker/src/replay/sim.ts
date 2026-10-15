@@ -640,6 +640,12 @@ export const patchThenRun = (file: string, command: string, result: string, fail
 });
 export const edit = (file: string): ToolStep => ({ name: "Edit", input: { file_path: file, old_string: "a", new_string: "b" }, result: `The file ${file} has been updated.` });
 export const read = (file: string): ToolStep => ({ name: "Read", input: { file_path: file }, result: "1\t// …file contents…" });
+/** A GitHub MCP tool opening a pull request, as Claude Code names the tool and GitHub's server answers: the pull request as JSON. */
+export const mcpPrCreate = (repo: string, number: number, title: string, head: string): ToolStep => ({
+  name: "mcp__github__create_pull_request",
+  input: { owner: repo.split("/")[0], repo: repo.split("/")[1], title, head, base: "main", body: "" },
+  result: JSON.stringify({ number, html_url: `https://github.com/${repo}/pull/${number}`, title, state: "open", head: { ref: head, sha: "9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c" } }),
+});
 
 // OpenCode's tools: lowercase names, camelCase arguments, and output with no exit code.
 /** An OpenCode shell command. Its exit code reaches the router only through the plugin: a command that exits non-zero is not a tool that threw, so no format flags it. */

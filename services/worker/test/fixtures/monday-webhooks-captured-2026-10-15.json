@@ -1,0 +1,373 @@
+{
+  "tool": "monday",
+  "capturedAt": "2026-10-15T11:28:34.916Z",
+  "kind": "webhook deliveries",
+  "deliveries": [
+    {
+      "receivedAt": "2026-10-15T11:20:13.686Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "challenge": "Zg7TugDV5TIkMmXRqAwIsrz7SkppLP31sHt_tUnewFZmQJ_9hl5OBzl_PYNcawHySCDUxWqFftjm6dJogVENPA"
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "challenge:Zg7TugDV5TIkMmXRqAwIsrz7SkppLP31sHt_tUnewFZmQJ_9hl5OBzl_PYNcawHySCDUxWqFftjm6dJogVENPA",
+        "challenge": "Zg7TugDV5TIkMmXRqAwIsrz7SkppLP31sHt_tUnewFZmQJ_9hl5OBzl_PYNcawHySCDUxWqFftjm6dJogVENPA",
+        "normalized": []
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:20:19.733Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "create_pulse",
+          "triggerTime": "2026-10-15T11:20:39.356Z",
+          "subscriptionId": 836742766,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "pulseId": 13298211967,
+          "pulseName": "Ambiently webhook capture",
+          "groupId": "new_group29179",
+          "groupName": "To-Do",
+          "groupColor": "#579bfc",
+          "isTopGroup": true,
+          "columnValues": {},
+          "triggerUuid": "d55920c4acba297ac2a49454583b6dd9"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804:13298211967:create_pulse::2026-10-15T11:20:39.356Z",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "18435571804",
+            "item": {
+              "externalId": "13298211967",
+              "reference": "13298211967",
+              "url": "https://view.monday.com/18435571804/pulses/13298211967",
+              "title": "Ambiently webhook capture",
+              "statusCategory": "open",
+              "statusLabel": null,
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "1000001",
+            "changedFields": []
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:20:26.709Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "update_name",
+          "triggerTime": "2026-10-15T11:20:46.328Z",
+          "subscriptionId": 836742769,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "groupId": "new_group29179",
+          "pulseId": 13298211967,
+          "value": {
+            "name": "Ambiently webhook capture (renamed by the integration)"
+          },
+          "previousValue": {
+            "name": "Ambiently webhook capture"
+          },
+          "triggerUuid": "bc772d5677226809562bc9da7d35d800"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804:13298211967:update_name::2026-10-15T11:20:46.328Z",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "18435571804",
+            "item": {
+              "externalId": "13298211967",
+              "reference": "13298211967",
+              "url": "https://view.monday.com/18435571804/pulses/13298211967",
+              "title": "Ambiently webhook capture (renamed by the integration)",
+              "statusCategory": "open",
+              "statusLabel": null,
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "1000001",
+            "changedFields": [
+              "title"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:20:27.334Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "update_column_value",
+          "triggerTime": "2026-10-15T11:20:46.952Z",
+          "subscriptionId": 836742771,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "groupId": "new_group29179",
+          "pulseId": 13298211967,
+          "pulseName": "Ambiently webhook capture (renamed by the integration)",
+          "columnId": "project_status",
+          "columnType": "color",
+          "columnTitle": "Status",
+          "value": {
+            "label": {
+              "index": 0,
+              "text": "Working on it",
+              "style": {
+                "color": "#fdab3d",
+                "border": "#e99729",
+                "var_name": "orange"
+              },
+              "is_done": false
+            },
+            "post_id": null
+          },
+          "previousValue": null,
+          "changedAt": 1792063246.6077182,
+          "isTopGroup": true,
+          "triggerUuid": "4f8f56e052478f1be1edb6be0deaaa37"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804:13298211967:update_column_value:project_status:2026-10-15T11:20:46.952Z",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "18435571804",
+            "item": {
+              "externalId": "13298211967",
+              "reference": "13298211967",
+              "url": "https://view.monday.com/18435571804/pulses/13298211967",
+              "title": "Ambiently webhook capture (renamed by the integration)",
+              "statusCategory": "open",
+              "statusLabel": "Working on it",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "1000001",
+            "changedFields": [
+              "project_status"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:21:54.375Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "update_column_value",
+          "triggerTime": "2026-10-15T11:22:13.986Z",
+          "subscriptionId": 836742771,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "groupId": "new_group29179",
+          "pulseId": 13298211967,
+          "pulseName": "Ambiently webhook capture (renamed by the integration)",
+          "columnId": "project_status",
+          "columnType": "color",
+          "columnTitle": "Status",
+          "value": {
+            "label": {
+              "index": 1,
+              "text": "Done",
+              "style": {
+                "color": "#00c875",
+                "border": "#00b461",
+                "var_name": "green-shadow"
+              },
+              "is_done": true
+            },
+            "post_id": null
+          },
+          "previousValue": {
+            "label": {
+              "index": 0,
+              "text": "Working on it",
+              "style": {
+                "color": "#fdab3d",
+                "border": "#e99729",
+                "var_name": "orange"
+              },
+              "is_done": false
+            },
+            "post_id": null
+          },
+          "changedAt": 1792063333.5457342,
+          "isTopGroup": true,
+          "triggerUuid": "43adb766209bc507085f4df602ebfeca"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804:13298211967:update_column_value:project_status:2026-10-15T11:22:13.986Z",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "18435571804",
+            "item": {
+              "externalId": "13298211967",
+              "reference": "13298211967",
+              "url": "https://view.monday.com/18435571804/pulses/13298211967",
+              "title": "Ambiently webhook capture (renamed by the integration)",
+              "statusCategory": "done",
+              "statusLabel": "Done",
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "1000001",
+            "changedFields": [
+              "project_status"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:22:26.460Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "update_name",
+          "triggerTime": "2026-10-15T11:22:46.009Z",
+          "subscriptionId": 836742769,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "groupId": "new_group29179",
+          "pulseId": 13298211967,
+          "value": {
+            "name": "Ambiently webhook capture (renamed by a person)"
+          },
+          "previousValue": {
+            "name": "Ambiently webhook capture (renamed by the integration)"
+          },
+          "triggerUuid": "d5cbafa02b6be9cbadaed634070b5d5f"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804:13298211967:update_name::2026-10-15T11:22:46.009Z",
+        "normalized": [
+          {
+            "kind": "work_item_changed",
+            "containerExternalId": "18435571804",
+            "item": {
+              "externalId": "13298211967",
+              "reference": "13298211967",
+              "url": "https://view.monday.com/18435571804/pulses/13298211967",
+              "title": "Ambiently webhook capture (renamed by a person)",
+              "statusCategory": "open",
+              "statusLabel": null,
+              "assignees": [],
+              "updatedAt": {}
+            },
+            "actor": "1000001",
+            "changedFields": [
+              "title"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "receivedAt": "2026-10-15T11:22:43.801Z",
+      "query": {
+        "secret": "url-secret"
+      },
+      "headers": {
+        "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+        "content-type": "application/json"
+      },
+      "body": {
+        "event": {
+          "app": "monday",
+          "type": "delete_pulse",
+          "triggerTime": "2026-10-15T11:23:03.411Z",
+          "subscriptionId": 836742824,
+          "isRetry": false,
+          "userId": 1000001,
+          "originalTriggerUuid": null,
+          "boardId": 18435571804,
+          "itemId": 13298211967,
+          "itemName": "Ambiently webhook capture (renamed by a person)",
+          "triggerUuid": "f16231e4a83fb4b5a704920aa8227af0"
+        }
+      },
+      "check": {
+        "valid": true,
+        "deliveryId": "monday:18435571804::delete_pulse::2026-10-15T11:23:03.411Z",
+        "normalized": [
+          {
+            "kind": "noop",
+            "note": "unhandled monday.com event delete_pulse"
+          }
+        ]
+      }
+    }
+  ]
+}

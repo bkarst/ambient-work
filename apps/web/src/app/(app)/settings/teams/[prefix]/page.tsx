@@ -1,9 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { addRepoAction, removeMemberAction, removeRepoAction, setMemberAction, updateTeamAction } from "@/app/settings-actions";
+import { acceptTieAction, addRepoAction, removeMemberAction, removeRepoAction, reviewUnlinkAction, setMemberAction, tieRepoAction, untieRepoAction, updateTeamAction } from "@/app/settings-actions";
 import { ActionForm, RowAction } from "@/components/settings-form";
+import { clock, TOOL_LABEL } from "@/lib/format";
 import { cell, field, label } from "@/lib/form-styles";
+import { reviewLinks } from "@/lib/work-item-queries";
 import { teamSettings, type TeamSettings } from "@/lib/settings-queries";
+
+const TIE_SOURCE = { inferred: "learned from references", name: "matched by name", picked: "picked while linking", admin: "set by hand" } as const;
 import { AccessError, getViewer } from "@/lib/viewer";
 
 const VISIBILITY = {
@@ -29,6 +33,7 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ p
     if (err instanceof AccessError) notFound();
     throw err;
   }
+  const review = await reviewLinks(viewer, t.id);
 
   return (
     <>
@@ -117,6 +122,69 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ p
           <p className="mt-2 text-meta text-muted">Seen in this team&rsquo;s work and not mapped to any team: {t.suggestedRepos.join(", ")}</p>
         )}
       </section>
+
+      {t.containers.length > 0 && (
+        <section aria-label="Ties" className="rounded-xl border border-line bg-surface p-4">
+          <h2 className="text-title font-semibold">Jira projects, monday.com boards and GitHub repositories</h2>
+          <p className="mb-3 mt-1 text-muted">
+            Tying a repository to the projects or boards its work is tracked in narrows what its tasks can be linked to. A tie never decides a task&rsquo;s team or board. Ambiently learns ties from the references people write and proposes the rest; accept, add or remove them here.
+          </p>
+          {t.ties.length ? (
+            <ul className="space-y-3">
+              {t.ties.map((r) => (
+                <li key={r.repo}>
+                  <p className="font-mono text-body text-ink">{r.repo}</p>
+                  <ul className="mt-1">
+                    {r.containers.map((k) => (
+                      <li key={k.id} className="flex items-center justify-between border-b border-line py-1.5 text-body last:border-0">
+                        <span>
+                          <span className="text-ink">{k.key ? <span className="font-mono text-meta text-muted">{k.key} </span> : null}{k.name}</span>
+                          <span className="ml-2 text-meta text-muted">{TOOL_LABEL[k.tool]} · {k.state === "proposed" ? "proposed, " : ""}{TIE_SOURCE[k.source]}{k.pushTarget ? " · push target" : ""}</span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          {k.state === "proposed" && <RowAction action={acceptTieAction.bind(null, t.id, r.repo, k.containerId)}>Accept</RowAction>}
+                          <RowAction action={untieRepoAction.bind(null, t.id, r.repo, k.containerId)}>{k.state === "proposed" ? "Decline" : "Untie"}</RowAction>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <ActionForm action={tieRepoAction.bind(null, t.id, r.repo)} submit="Tie" className="mt-1.5 flex flex-wrap items-end gap-3">
+                    <label className={`${label} min-w-64`}>
+                      Tie to
+                      <select name="containerId" required defaultValue="" className={field}>
+                        <option value="" disabled>Choose a project, board or repository…</option>
+                        {t.containers.filter((k) => !r.containers.some((x) => x.containerId === k.id && x.state === "active")).map((k) => (
+                          <option key={k.id} value={k.id}>{TOOL_LABEL[k.tool]}: {k.key ? `${k.key} ` : ""}{k.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </ActionForm>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-meta text-muted">Map a repository first; its ties appear here.</p>
+          )}
+        </section>
+      )}
+
+      {review.length > 0 && (
+        <section aria-label="Automatic links to review" className="rounded-xl border border-line bg-surface p-4">
+          <h2 className="text-title font-semibold">Automatic links, last 7 days</h2>
+          <p className="mb-3 mt-1 text-muted">Links the association step made on its own, newest first. A wrong one puts cost on the wrong work item until it is removed.</p>
+          <ul>
+            {review.map((l) => (
+              <li key={`${l.taskKey}:${l.workItemId}`} className="flex flex-wrap items-center gap-3 border-b border-line py-1.5 text-body last:border-0">
+                <Link href={`/board?task=${l.taskKey}`} className="font-mono text-meta text-muted hover:text-ink">{l.taskKey}</Link>
+                <span className="min-w-0 flex-1 truncate text-ink">{l.taskTitle}</span>
+                <span className="text-meta text-muted">→ <a href={l.url} className="font-mono hover:underline">{l.reference}</a> {l.itemTitle}</span>
+                <span className="text-meta text-faint">{l.how} · {clock(l.at)}</span>
+                <RowAction action={reviewUnlinkAction.bind(null, l.taskKey, l.workItemId)}>Not this work item</RowAction>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-label="Members" className="rounded-xl border border-line bg-surface p-4">
         <h2 className="text-title font-semibold">Members</h2>

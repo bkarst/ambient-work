@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { outerDir, pickAdapter, reportedContext, withReportedExitCodes } from "../src/adapters";
 import { callRecordSchema, type CallRecord } from "../src/record";
 import { averageFix, flakyLoginTest, plannedRateLimit, webhookRetry } from "../src/replay/scenarios";
-import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
+import { bash, ClaudeCodeSim, edit, mcpPrCreate } from "../src/replay/sim";
 import { extractSignals } from "../src/signals";
 import { advance, fallbackTitle, newTurnPrompt } from "../src/turns";
 
@@ -187,7 +187,35 @@ describe("Claude Code adapter", () => {
     ]);
     expect(found).toMatchObject({ hasWork: true, branch: "fix-flaky-login-test", repo: "acme/payments-api" });
     expect(found.signals.find((s) => s.kind === "commit")!.details.sha).toBe("3f9c2ab");
-    expect(found.signals.find((s) => s.kind === "pr_opened")!.details.url).toBe("https://github.com/acme/payments-api/pull/481");
+    expect(found.signals.find((s) => s.kind === "pr_opened")!.details).toMatchObject({ url: "https://github.com/acme/payments-api/pull/481", number: 481 });
+  });
+
+  // spec/github-integration.md § What Ambiently already sees: a pull request opened through a GitHub
+  // MCP tool, and a merge that names the pull request by number alone.
+  it("reads a pull request opened through a GitHub MCP tool, by tool name, and ignores tools that only read", () => {
+    const s = new ClaudeCodeSim({ sessionId: "aaaa0000-0000-4000-8000-0000000000a1", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/w/payments-api", branch: "retry-uploads" });
+    s.prompt("Open a PR for this branch.")
+      .agent("", [{ name: "mcp__github__get_pull_request", input: { owner: "acme", repo: "payments-api", pullNumber: 480 }, result: JSON.stringify({ number: 480, html_url: "https://github.com/acme/payments-api/pull/480" }) }])
+      .agent("", [mcpPrCreate("acme/payments-api", 482, "Retry uploads", "retry-uploads")])
+      .agent("Opened.");
+    const last = s.records.at(-1)!;
+    const adapter = pickAdapter(last, last.payload!.request);
+    const t = adapter.transcript(last, last.payload!.request);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((x) => x.kind)).toEqual(["pr_opened"]);
+    expect(found.signals[0].details).toMatchObject({ tool: "mcp__github__create_pull_request", url: "https://github.com/acme/payments-api/pull/482", number: 482 });
+    expect(found.hasWork).toBe(true);
+  });
+
+  it("keeps the pull request number from gh pr merge when no URL is printed", () => {
+    const s = new ClaudeCodeSim({ sessionId: "aaaa0000-0000-4000-8000-0000000000a2", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: "/w/payments-api" });
+    s.prompt("Merge it.").agent("", [bash("gh pr merge 481 --squash", "✓ Squashed and merged pull request #481")]).agent("Merged.");
+    const last = s.records.at(-1)!;
+    const adapter = pickAdapter(last, last.payload!.request);
+    const t = adapter.transcript(last, last.payload!.request);
+    const found = extractSignals(t.messages, t.messages, rules);
+    expect(found.signals.map((x) => x.kind)).toEqual(["pr_merged"]);
+    expect(found.signals[0].details).toMatchObject({ url: null, number: 481 });
   });
 });
 

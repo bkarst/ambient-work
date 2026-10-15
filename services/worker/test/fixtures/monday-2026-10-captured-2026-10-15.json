@@ -1,0 +1,1058 @@
+{
+  "tool": "monday",
+  "capturedAt": "2026-10-15T12:08:51.230Z",
+  "apiVersion": "2026-10",
+  "steps": [
+    {
+      "name": "me",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { me { id name email kind is_email_confirmed account { id slug tier is_during_trial active_members_count plan { tier max_users period } } } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:11 GMT",
+        "ratelimit": "\"minuteRate\";r=1334, \"concurrency\";r=79, \"complexityMinute\";r=999969;t=60",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "b76b1ca2-e406-9111-bb5d-cb7a32a13c13"
+      },
+      "body": {
+        "data": {
+          "me": {
+            "id": "1000001",
+            "name": "Person 1",
+            "email": "person-1@acme.test",
+            "kind": "admin",
+            "is_email_confirmed": true,
+            "account": {
+              "id": "4471000",
+              "slug": "acme",
+              "tier": "pro",
+              "is_during_trial": true,
+              "active_members_count": 1,
+              "plan": null
+            }
+          }
+        },
+        "extensions": {
+          "request_id": "b76b1ca2-e406-9111-bb5d-cb7a32a13c13"
+        }
+      },
+      "note": "the user the token acts as, and the account's plan, which sets the daily call cap",
+      "ms": 705
+    },
+    {
+      "name": "rate limit headers",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "ratelimit=\"minuteRate\";r=1334, \"concurrency\";r=79, \"complexityMinute\";r=999969;t=60, ratelimit-policy=\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+      "ms": 0
+    },
+    {
+      "name": "service users",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { service_users { id name title enabled has_token created_at } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:11 GMT",
+        "ratelimit": "\"minuteRate\";r=1333, \"concurrency\";r=79, \"complexityMinute\";r=999968;t=60",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "c5dec937-ade0-9bad-89c4-84f9b074fca6"
+      },
+      "body": {
+        "data": {
+          "service_users": [
+            {
+              "id": "1000002",
+              "name": "Person 2",
+              "title": "integration",
+              "enabled": true,
+              "has_token": false,
+              "created_at": "2026-10-15T11:31:47.000Z"
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "c5dec937-ade0-9bad-89c4-84f9b074fca6"
+        }
+      },
+      "note": "whether this token may list service users, and which exist",
+      "ms": 338
+    },
+    {
+      "name": "users",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { users(limit: 200) { id name email kind } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:12 GMT",
+        "ratelimit": "\"minuteRate\";r=1332, \"concurrency\";r=79, \"complexityMinute\";r=999965;t=59",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "fc995dae-bf2c-9c26-84a2-acb1086b60d6"
+      },
+      "body": {
+        "data": {
+          "users": [
+            {
+              "id": "1000001",
+              "name": "Person 1",
+              "email": "person-1@acme.test",
+              "kind": "admin"
+            },
+            {
+              "id": "1000002",
+              "name": "Person 2",
+              "email": "person-2@acme.test",
+              "kind": "service_user"
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "fc995dae-bf2c-9c26-84a2-acb1086b60d6"
+        }
+      },
+      "note": "the account's users with kind, to compare seat counts and to see that emails are returned",
+      "ms": 150
+    },
+    {
+      "name": "create service user",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "skipped: set CAPTURE_CREATE_SERVICE_USER=1 to create one (a lasting change to the account)",
+      "ms": 0
+    },
+    {
+      "name": "boards",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { boards(limit: 50) { id name board_kind columns { id title type } groups { id title } } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:12 GMT",
+        "ratelimit": "\"minuteRate\";r=1331, \"concurrency\";r=79, \"complexityMinute\";r=999930;t=59",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "bc8e5e35-a11c-9c9e-9f48-c480a1bc49ca"
+      },
+      "body": {
+        "data": {
+          "boards": [
+            {
+              "id": "1000003",
+              "name": "My first project",
+              "board_kind": "public",
+              "columns": [
+                {
+                  "id": "name",
+                  "title": "Name",
+                  "type": "name"
+                },
+                {
+                  "id": "project_owner",
+                  "title": "Owner",
+                  "type": "people"
+                },
+                {
+                  "id": "project_status",
+                  "title": "Status",
+                  "type": "status"
+                },
+                {
+                  "id": "date",
+                  "title": "Due date",
+                  "type": "date"
+                }
+              ],
+              "groups": [
+                {
+                  "id": "new_group29179",
+                  "title": "To-Do"
+                },
+                {
+                  "id": "new_group43041",
+                  "title": "Completed"
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "bc8e5e35-a11c-9c9e-9f48-c480a1bc49ca"
+        }
+      },
+      "note": "boards the token sees, with column types; the connect step picks status, people and link columns from these",
+      "ms": 555
+    },
+    {
+      "name": "board",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "using 1000003 (My first project)",
+      "ms": 0
+    },
+    {
+      "name": "status labels",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($board: [ID!], $col: [String!]) { boards(ids: $board) { columns(ids: $col) { id settings_str } } }",
+          "variables": {
+            "board": [
+              "1000003"
+            ],
+            "col": [
+              "project_status"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:12 GMT",
+        "ratelimit": "\"minuteRate\";r=1330, \"concurrency\";r=79, \"complexityMinute\";r=999918;t=59",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "0f71f99b-e05e-9a13-b51b-7480990ac858"
+      },
+      "body": {
+        "data": {
+          "boards": [
+            {
+              "columns": [
+                {
+                  "id": "project_status",
+                  "settings_str": "{\"done_colors\":[1],\"color_mapping\":{\"8\":11,\"11\":8},\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\",\"2\":\"Stuck\",\"5\":\"Not Started\"},\"labels_positions_v2\":{\"0\":1,\"1\":0,\"2\":2,\"5\":3},\"labels_colors\":{\"0\":{\"color\":\"#fdab3d\",\"border\":\"#e99729\",\"var_name\":\"orange\"},\"1\":{\"color\":\"#00c875\",\"border\":\"#00b461\",\"var_name\":\"green-shadow\"},\"2\":{\"color\":\"#df2f4a\",\"border\":\"#ce3048\",\"var_name\":\"red-shadow\"},\"5\":{\"color\":\"#c4c4c4\",\"border\":\"#b0b0b0\",\"var_name\":\"grey\"}}}"
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "0f71f99b-e05e-9a13-b51b-7480990ac858"
+        }
+      },
+      "note": "the status column's labels and done_colors, the one portable meaning",
+      "ms": 192
+    },
+    {
+      "name": "create link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!) { create_column(board_id: $board, title: \"Person 2\", column_type: link) { id title type } }",
+          "variables": {
+            "board": "1000003"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:13 GMT",
+        "ratelimit": "\"minuteRate\";r=1329, \"concurrency\";r=79, \"complexityMinute\";r=999917;t=58",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "54218f32-6878-90b1-97af-5d9f476c38dd"
+      },
+      "body": {
+        "data": {
+          "create_column": {
+            "id": "link_mm85jjtx",
+            "title": "Person 2",
+            "type": "link"
+          }
+        },
+        "extensions": {
+          "request_id": "54218f32-6878-90b1-97af-5d9f476c38dd"
+        }
+      },
+      "note": "what connecting a board without a link column does; needs permission to change the board's structure",
+      "ms": 829
+    },
+    {
+      "name": "create item",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $group: String, $name: String!) { create_item(board_id: $board, group_id: $group, item_name: $name) { id name } }",
+          "variables": {
+            "board": "1000003",
+            "group": "new_group29179",
+            "name": "Ambiently stage 1 capture 2026-10-15T12:08:51.230Z"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:14 GMT",
+        "ratelimit": "\"minuteRate\";r=1328, \"concurrency\";r=79, \"complexityMinute\";r=969917;t=58",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "f3918ca9-509f-90cc-81e1-fa098e97297c"
+      },
+      "body": {
+        "data": {
+          "create_item": {
+            "id": "1000004",
+            "name": "Ambiently stage 1 capture 2026-10-15T12:08:51.230Z"
+          }
+        },
+        "extensions": {
+          "request_id": "f3918ca9-509f-90cc-81e1-fa098e97297c"
+        }
+      },
+      "note": "push mode's create; a board with a required column should refuse this without it",
+      "ms": 676
+    },
+    {
+      "name": "set description",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($item: ID!, $md: String!) { set_item_description_content(item_id: $item, markdown: $md) { success block_ids error } }",
+          "variables": {
+            "item": "1000004",
+            "md": "Created by **Ambiently's** stage 1 capture; safe to delete."
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:14 GMT",
+        "ratelimit": "\"minuteRate\";r=1327, \"concurrency\";r=79, \"complexityMinute\";r=969916;t=57",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "caaf66dc-8dce-9ac7-8b01-751c81ec21dc"
+      },
+      "body": {
+        "errors": [
+          {
+            "message": "Internal server error",
+            "locations": [
+              {
+                "line": 1,
+                "column": 32
+              }
+            ],
+            "path": [
+              "set_item_description_content"
+            ],
+            "extensions": {
+              "code": "INTERNAL_SERVER_ERROR"
+            }
+          }
+        ],
+        "data": {
+          "set_item_description_content": null
+        },
+        "extensions": {
+          "request_id": "caaf66dc-8dce-9ac7-8b01-751c81ec21dc"
+        }
+      },
+      "note": "the description from Markdown",
+      "ms": 544
+    },
+    {
+      "name": "write link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!, $values: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $values) { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004",
+            "values": "{\"link_mm85jjtx\":{\"url\":\"https://ambiently.example/work-items/capture\",\"text\":\"1 agent task · 12K tokens · $0.04 estimated\"}}"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:15 GMT",
+        "ratelimit": "\"minuteRate\";r=1326, \"concurrency\";r=79, \"complexityMinute\";r=939916;t=56",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "87779618-b059-9109-a0fb-73c9382ba909"
+      },
+      "body": {
+        "data": {
+          "change_multiple_column_values": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "87779618-b059-9109-a0fb-73c9382ba909"
+        }
+      },
+      "note": "what pull mode writes",
+      "ms": 651
+    },
+    {
+      "name": "read link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($item: [ID!], $col: [String!]) { items(ids: $item) { id column_values(ids: $col) { id type text value } } }",
+          "variables": {
+            "item": [
+              "1000004"
+            ],
+            "col": [
+              "link_mm85jjtx"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:15 GMT",
+        "ratelimit": "\"minuteRate\";r=1325, \"concurrency\";r=79, \"complexityMinute\";r=939905;t=56",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "828057db-c715-9ce3-8bc4-6534905463fb"
+      },
+      "body": {
+        "data": {
+          "items": [
+            {
+              "id": "1000004",
+              "column_values": [
+                {
+                  "id": "link_mm85jjtx",
+                  "type": "link",
+                  "text": "1 agent task · 12K tokens · $0.04 estimated - https://ambiently.example/work-items/capture",
+                  "value": "{\"url\":\"https://ambiently.example/work-items/capture\",\"text\":\"1 agent task · 12K tokens · $0.04 estimated\",\"changed_at\":\"2026-10-15T12:09:15.204Z\"}"
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "828057db-c715-9ce3-8bc4-6534905463fb"
+        }
+      },
+      "note": "read back, as the nightly drift check does",
+      "ms": 260
+    },
+    {
+      "name": "update link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!, $values: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $values) { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004",
+            "values": "{\"link_mm85jjtx\":{\"url\":\"https://ambiently.example/work-items/capture\",\"text\":\"2 agent tasks · 40K tokens · $0.11 estimated\"}}"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:16 GMT",
+        "ratelimit": "\"minuteRate\";r=1324, \"concurrency\";r=79, \"complexityMinute\";r=909905;t=55",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "5f71e693-04c4-9d9b-841b-0f21683c78de"
+      },
+      "body": {
+        "data": {
+          "change_multiple_column_values": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "5f71e693-04c4-9d9b-841b-0f21683c78de"
+        }
+      },
+      "note": "a refreshed total, written over the old one",
+      "ms": 631
+    },
+    {
+      "name": "clear link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!, $values: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $values) { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004",
+            "values": "{\"link_mm85jjtx\":null}"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:16 GMT",
+        "ratelimit": "\"minuteRate\";r=1323, \"concurrency\";r=79, \"complexityMinute\";r=879905;t=55",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "69755abf-48e8-9a3f-b4f9-b4f8803749de"
+      },
+      "body": {
+        "data": {
+          "change_multiple_column_values": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "69755abf-48e8-9a3f-b4f9-b4f8803749de"
+        }
+      },
+      "note": "what disconnecting does",
+      "ms": 519
+    },
+    {
+      "name": "read cleared link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($item: [ID!], $col: [String!]) { items(ids: $item) { id column_values(ids: $col) { id text value } } }",
+          "variables": {
+            "item": [
+              "1000004"
+            ],
+            "col": [
+              "link_mm85jjtx"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:17 GMT",
+        "ratelimit": "\"minuteRate\";r=1322, \"concurrency\";r=79, \"complexityMinute\";r=879894;t=54",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "5802f01d-e081-99e4-9581-e1761d4bc40e"
+      },
+      "body": {
+        "data": {
+          "items": [
+            {
+              "id": "1000004",
+              "column_values": [
+                {
+                  "id": "link_mm85jjtx",
+                  "text": "",
+                  "value": null
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "5802f01d-e081-99e4-9581-e1761d4bc40e"
+        }
+      },
+      "ms": 245
+    },
+    {
+      "name": "set status",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!, $col: String!) { change_simple_column_value(board_id: $board, item_id: $item, column_id: $col, value: \"Done\") { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004",
+            "col": "project_status"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:17 GMT",
+        "ratelimit": "\"minuteRate\";r=1321, \"concurrency\";r=79, \"complexityMinute\";r=849894;t=54",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "39147421-d6e8-929f-9a8f-570f65cf2a22"
+      },
+      "body": {
+        "data": {
+          "change_simple_column_value": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "39147421-d6e8-929f-9a8f-570f65cf2a22"
+        }
+      },
+      "note": "a status by label (push mode)",
+      "ms": 622
+    },
+    {
+      "name": "set people column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!, $values: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $values) { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004",
+            "values": "{\"project_owner\":{\"personsAndTeams\":[{\"id\":1000001,\"kind\":\"person\"}]}}"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:18 GMT",
+        "ratelimit": "\"minuteRate\";r=1320, \"concurrency\";r=79, \"complexityMinute\";r=819894;t=53",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "7eb58501-c17a-9195-9efb-141a481aed54"
+      },
+      "body": {
+        "data": {
+          "change_multiple_column_values": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "7eb58501-c17a-9195-9efb-141a481aed54"
+        }
+      },
+      "ms": 862
+    },
+    {
+      "name": "read people column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($item: [ID!], $col: [String!]) { items(ids: $item) { column_values(ids: $col) { id text value } } }",
+          "variables": {
+            "item": [
+              "1000004"
+            ],
+            "col": [
+              "project_owner"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:19 GMT",
+        "ratelimit": "\"minuteRate\";r=1319, \"concurrency\";r=79, \"complexityMinute\";r=819883;t=53",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "845297cd-7433-929d-b9f0-83d0fdf19fcd"
+      },
+      "body": {
+        "data": {
+          "items": [
+            {
+              "column_values": [
+                {
+                  "id": "project_owner",
+                  "text": "Person 1",
+                  "value": "{\"changed_at\":\"2026-10-15T12:09:18.169Z\",\"personsAndTeams\":[{\"id\":1000001,\"kind\":\"person\"}]}"
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "845297cd-7433-929d-b9f0-83d0fdf19fcd"
+        }
+      },
+      "note": "whether people columns read back as names",
+      "ms": 312
+    },
+    {
+      "name": "items by id",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($ids: [ID!]) { items(ids: $ids) { id name state updated_at board { id } group { id } column_values { id type text } } }",
+          "variables": {
+            "ids": [
+              "1000004"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:19 GMT",
+        "ratelimit": "\"minuteRate\";r=1318, \"concurrency\";r=79, \"complexityMinute\";r=819849;t=52",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "3dda9838-ed3e-96d3-aef8-cb14b75e2bf6"
+      },
+      "body": {
+        "data": {
+          "items": [
+            {
+              "id": "1000004",
+              "name": "Ambiently stage 1 capture 2026-10-15T12:08:51.230Z",
+              "state": "active",
+              "updated_at": "2026-10-15T12:09:18Z",
+              "board": {
+                "id": "1000003"
+              },
+              "group": {
+                "id": "new_group29179"
+              },
+              "column_values": [
+                {
+                  "id": "project_owner",
+                  "type": "people",
+                  "text": "Person 1"
+                },
+                {
+                  "id": "project_status",
+                  "type": "status",
+                  "text": "Done"
+                },
+                {
+                  "id": "date",
+                  "type": "date",
+                  "text": ""
+                },
+                {
+                  "id": "link_mm85jjtx",
+                  "type": "link",
+                  "text": ""
+                }
+              ]
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "3dda9838-ed3e-96d3-aef8-cb14b75e2bf6"
+        }
+      },
+      "note": "up to 100 ids a call",
+      "ms": 252
+    },
+    {
+      "name": "items page",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($board: [ID!]) { boards(ids: $board) { items_page(limit: 50) { cursor items { id name updated_at } } } }",
+          "variables": {
+            "board": [
+              "1000003"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:19 GMT",
+        "ratelimit": "\"minuteRate\";r=1317, \"concurrency\";r=79, \"complexityMinute\";r=819789;t=52",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "db2a0c2c-9e82-9792-bcb1-daf26347883b"
+      },
+      "body": {
+        "data": {
+          "boards": [
+            {
+              "items_page": {
+                "cursor": null,
+                "items": [
+                  {
+                    "id": "1000005",
+                    "name": "Task 1",
+                    "updated_at": "2026-10-15T03:52:53Z"
+                  },
+                  {
+                    "id": "1000006",
+                    "name": "Task 2",
+                    "updated_at": "2026-10-15T03:52:54Z"
+                  },
+                  {
+                    "id": "1000007",
+                    "name": "Task 3",
+                    "updated_at": "2026-10-15T03:52:54Z"
+                  },
+                  {
+                    "id": "1000004",
+                    "name": "Ambiently stage 1 capture 2026-10-15T12:08:51.230Z",
+                    "updated_at": "2026-10-15T12:09:18Z"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "db2a0c2c-9e82-9792-bcb1-daf26347883b"
+        }
+      },
+      "note": "polling's page",
+      "ms": 671
+    },
+    {
+      "name": "search",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query ($q: String!, $board: [ID!]) { search { items(query: $q, board_ids: $board, limit: 20) { results { id live_data { id name } } } } }",
+          "variables": {
+            "q": "Ambiently stage 1 capture",
+            "board": [
+              "1000003"
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:20 GMT",
+        "ratelimit": "\"minuteRate\";r=1316, \"concurrency\";r=79, \"complexityMinute\";r=819778;t=51",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "f06f1394-da68-9911-bb61-a278319cfa89"
+      },
+      "body": {
+        "data": {
+          "search": {
+            "items": {
+              "results": [
+                {
+                  "id": "1000005",
+                  "live_data": {
+                    "id": "1000005",
+                    "name": "Task 1"
+                  }
+                },
+                {
+                  "id": "1000007",
+                  "live_data": {
+                    "id": "1000007",
+                    "name": "Task 3"
+                  }
+                },
+                {
+                  "id": "1000006",
+                  "live_data": {
+                    "id": "1000006",
+                    "name": "Task 2"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "extensions": {
+          "request_id": "f06f1394-da68-9911-bb61-a278319cfa89"
+        }
+      },
+      "note": "the picker's text search; indexing may lag a new item",
+      "ms": 714
+    },
+    {
+      "name": "ratelimit before",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { me { id } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:20 GMT",
+        "ratelimit": "\"minuteRate\";r=1315, \"concurrency\";r=79, \"complexityMinute\";r=819768;t=51",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "9e7a8969-5607-9851-9ced-4effef1b9497"
+      },
+      "body": {
+        "data": {
+          "me": {
+            "id": "1000001"
+          }
+        },
+        "extensions": {
+          "request_id": "9e7a8969-5607-9851-9ced-4effef1b9497"
+        }
+      },
+      "ms": 166
+    },
+    {
+      "name": "two mutations",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $item: ID!) { a: change_simple_column_value(board_id: $board, item_id: $item, column_id: \"name\", value: \"Person 2 A\") { id } b: change_simple_column_value(board_id: $board, item_id: $item, column_id: \"name\", value: \"Person 2 B\") { id } }",
+          "variables": {
+            "board": "1000003",
+            "item": "1000004"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:21 GMT",
+        "ratelimit": "\"minuteRate\";r=1314, \"concurrency\";r=79, \"complexityMinute\";r=759768;t=50",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "d6bb01be-2a4b-90ee-9c94-d7f114b3b278"
+      },
+      "body": {
+        "data": {
+          "a": {
+            "id": "1000004"
+          },
+          "b": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "d6bb01be-2a4b-90ee-9c94-d7f114b3b278"
+        }
+      },
+      "note": "if the call budget drops by one, several items can share a request in push mode",
+      "ms": 696
+    },
+    {
+      "name": "calls per request",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "RateLimit before: \"minuteRate\";r=1315, \"concurrency\";r=79, \"complexityMinute\";r=819768;t=51; after a request with two mutations: \"minuteRate\";r=1314, \"concurrency\";r=79, \"complexityMinute\";r=759768;t=50",
+      "ms": 0
+    },
+    {
+      "name": "webhooks",
+      "request": {
+        "method": "NOTE",
+        "path": ""
+      },
+      "status": 0,
+      "headers": {},
+      "body": null,
+      "note": "TEST_MONDAY_WEBHOOK_URL not set: webhook creation and the challenge are not captured",
+      "ms": 0
+    },
+    {
+      "name": "delete item",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($item: ID!) { delete_item(item_id: $item) { id } }",
+          "variables": {
+            "item": "1000004"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:22 GMT",
+        "ratelimit": "\"minuteRate\";r=1313, \"concurrency\";r=79, \"complexityMinute\";r=729768;t=50",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "0ab59563-14e5-9556-8bff-5d6f43ce7478"
+      },
+      "body": {
+        "data": {
+          "delete_item": {
+            "id": "1000004"
+          }
+        },
+        "extensions": {
+          "request_id": "0ab59563-14e5-9556-8bff-5d6f43ce7478"
+        }
+      },
+      "ms": 936
+    },
+    {
+      "name": "delete link column",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!, $col: String!) { delete_column(board_id: $board, column_id: $col) { id } }",
+          "variables": {
+            "board": "1000003",
+            "col": "link_mm85jjtx"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 12:09:23 GMT",
+        "ratelimit": "\"minuteRate\";r=1312, \"concurrency\";r=79, \"complexityMinute\";r=699768;t=49",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "5ea509ae-e81e-9b85-9d59-3da11aab592a"
+      },
+      "body": {
+        "data": {
+          "delete_column": {
+            "id": "link_mm85jjtx"
+          }
+        },
+        "extensions": {
+          "request_id": "5ea509ae-e81e-9b85-9d59-3da11aab592a"
+        }
+      },
+      "note": "the temporary link column goes again",
+      "ms": 715
+    }
+  ]
+}

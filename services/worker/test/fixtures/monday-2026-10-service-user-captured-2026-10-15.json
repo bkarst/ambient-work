@@ -1,0 +1,253 @@
+{
+  "tool": "monday",
+  "capturedAt": "2026-10-15T11:33:26.570Z",
+  "apiVersion": "2026-10-service-user",
+  "steps": [
+    {
+      "name": "service users",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { service_users { id name enabled has_token } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:46 GMT",
+        "ratelimit": "\"minuteRate\";r=1327, \"concurrency\";r=79, \"complexityMinute\";r=999987;t=32",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "93d20a9d-cfdc-97cf-b2a3-cc3b698509f6"
+      },
+      "body": {
+        "data": {
+          "service_users": [
+            {
+              "id": "2000001",
+              "name": "Ambiently capture",
+              "enabled": true,
+              "has_token": false
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "93d20a9d-cfdc-97cf-b2a3-cc3b698509f6"
+        }
+      },
+      "ms": 643
+    },
+    {
+      "name": "issue token",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($id: ID!) { regenerate_service_user_token(service_user_id: $id) }",
+          "variables": {
+            "id": "2000001"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:47 GMT",
+        "ratelimit": "\"minuteRate\";r=1326, \"concurrency\";r=79, \"complexityMinute\";r=999987;t=32",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "9b2afb8b-80cf-9223-87b0-48482dcc4eee"
+      },
+      "body": {
+        "data": {
+          "regenerate_service_user_token": "<token, not kept>"
+        }
+      },
+      "note": "an admin issues the service user a token",
+      "ms": 438
+    },
+    {
+      "name": "me as service user",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { me { id name kind account { id active_members_count } } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:47 GMT",
+        "ratelimit": "\"minuteRate\";r=1325, \"concurrency\";r=79, \"complexityMinute\";r=999987;t=31",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "9471198d-dd69-9887-a740-21a189d26664"
+      },
+      "body": {
+        "errors": [
+          {
+            "message": "Unauthorized to load field 'Query.me', Reason: missing required scopes.",
+            "path": [
+              "me"
+            ],
+            "extensions": {
+              "code": "UNAUTHORIZED_FIELD_OR_TYPE"
+            }
+          }
+        ],
+        "data": {
+          "me": null
+        },
+        "extensions": {
+          "request_id": "9471198d-dd69-9887-a740-21a189d26664"
+        }
+      },
+      "note": "who the token acts as",
+      "ms": 101
+    },
+    {
+      "name": "boards as service user",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { boards(limit: 50) { id name board_kind } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:47 GMT",
+        "ratelimit": "\"minuteRate\";r=1324, \"concurrency\";r=79, \"complexityMinute\";r=999977;t=31",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "0390cc17-3ef8-9c25-badb-0a97afaa24e8"
+      },
+      "body": {
+        "data": {
+          "boards": [
+            {
+              "id": "2000002",
+              "name": "My first project",
+              "board_kind": "public"
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "0390cc17-3ef8-9c25-badb-0a97afaa24e8"
+        }
+      },
+      "note": "which boards a new service user sees before anyone shares one with it",
+      "ms": 191
+    },
+    {
+      "name": "create item as service user",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($board: ID!) { create_item(board_id: $board, item_name: \"Ambiently service user capture\") { id } }",
+          "variables": {
+            "board": "2000002"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:47 GMT",
+        "ratelimit": "\"minuteRate\";r=1323, \"concurrency\";r=79, \"complexityMinute\";r=999977;t=31",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "162c6bb7-4eed-9ce6-8c21-be4d76fff08b"
+      },
+      "body": {
+        "errors": [
+          {
+            "message": "Unauthorized to load field 'Mutation.create_item', Reason: missing required scopes.",
+            "path": [
+              "create_item"
+            ],
+            "extensions": {
+              "code": "UNAUTHORIZED_FIELD_OR_TYPE"
+            }
+          }
+        ],
+        "data": {
+          "create_item": null
+        },
+        "extensions": {
+          "request_id": "162c6bb7-4eed-9ce6-8c21-be4d76fff08b"
+        }
+      },
+      "note": "whether it can write to a public board",
+      "ms": 122
+    },
+    {
+      "name": "revoke tokens",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "mutation ($id: ID!) { revoke_service_user_tokens(service_user_id: $id) }",
+          "variables": {
+            "id": "2000001"
+          }
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:48 GMT",
+        "ratelimit": "\"minuteRate\";r=1322, \"concurrency\";r=79, \"complexityMinute\";r=999977;t=31",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "a97cd9d9-714e-9917-82e5-fa2fd840915d"
+      },
+      "body": {
+        "data": {
+          "revoke_service_user_tokens": true
+        },
+        "extensions": {
+          "request_id": "a97cd9d9-714e-9917-82e5-fa2fd840915d"
+        }
+      },
+      "note": "the token is revoked again",
+      "ms": 293
+    },
+    {
+      "name": "service users after",
+      "request": {
+        "method": "POST",
+        "path": "/v2",
+        "body": {
+          "query": "query { service_users { id name enabled has_token } }",
+          "variables": {}
+        }
+      },
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "date": "Thu, 15 Oct 2026 11:33:48 GMT",
+        "ratelimit": "\"minuteRate\";r=1321, \"concurrency\";r=79, \"complexityMinute\";r=999976;t=30",
+        "ratelimit-policy": "\"minuteRate\";q=1335;w=60, \"concurrency\";q=80;qu=\"concurrent-requests\", \"complexityMinute\";q=1000000;w=60;qu=\"content-bytes\"",
+        "x-request-id": "2106733b-f864-9049-9305-962ed3c39282"
+      },
+      "body": {
+        "data": {
+          "service_users": [
+            {
+              "id": "2000001",
+              "name": "Ambiently capture",
+              "enabled": true,
+              "has_token": false
+            }
+          ]
+        },
+        "extensions": {
+          "request_id": "2106733b-f864-9049-9305-962ed3c39282"
+        }
+      },
+      "ms": 388
+    }
+  ]
+}

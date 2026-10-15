@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     // The same local database the worker's tests use, one file at a time.
-    env: { AMBIENT_DATABASE_URL: process.env.TEST_DATABASE_URL ?? "postgres://localhost:5432/ambient_work_test" },
+    env: { AMBIENT_DATABASE_URL: process.env.TEST_DATABASE_URL ?? "postgres://localhost:5432/ambient_work_test", AMBIENT_PMS_FAKE: "1" },
     fileParallelism: false,
     testTimeout: 20_000,
   },

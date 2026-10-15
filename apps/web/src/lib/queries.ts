@@ -4,15 +4,21 @@ import {
   auditLog,
   call,
   org,
+  pmsConnection,
+  pmsContainer,
   session,
   signal,
   task,
   taskContributor,
   taskEvent,
   taskLink,
+  taskWorkItem,
   turn,
   user,
+  workItem,
   TASK_STATUSES,
+  type AssociationEvidence,
+  type AssociationMethod,
   type Harness,
   type SignalKind,
   type TaskStatus,
@@ -50,7 +56,7 @@ const CHIP: Partial<Record<SignalKind, string>> = {
 };
 
 /** Which rows of `task` the viewer may see: their teams, minus other people's private tasks. */
-function visibleTasks(v: Viewer): SQL {
+export function visibleTasks(v: Viewer): SQL {
   const teamIds = v.teams.map((t) => t.id);
   if (!teamIds.length) return sql`false`;
   const adminTeams = teamIds.filter((id) => isTeamAdmin(v, id));
@@ -98,10 +104,22 @@ export async function listTasks(v: Viewer, f: TaskFilters = {}) {
     ? await db.select({ id: signal.id, kind: signal.kind, seq: signal.seq }).from(signal).where(inArray(signal.id, evidenceIds))
     : [];
   const kindOf = new Map(kinds.map((k) => [k.id, k]));
+  // The linked work item's reference, for a chip on the card (spec/pms-integration.md § Dashboard).
+  const refs = rows.length
+    ? await db
+        .select({ taskId: taskWorkItem.taskId, reference: workItem.reference })
+        .from(taskWorkItem)
+        .innerJoin(workItem, eq(workItem.id, taskWorkItem.workItemId))
+        .where(and(inArray(taskWorkItem.taskId, rows.map((r) => r.task.id)), eq(taskWorkItem.state, "linked")))
+        .orderBy(asc(taskWorkItem.createdAt))
+    : [];
+  const refOf = new Map<string, string>();
+  for (const r of refs) if (!refOf.has(r.taskId)) refOf.set(r.taskId, r.reference);
 
   return rows.map(({ task: t, ownerName, viaHooks }) => {
     const last = t.evidence.map((id) => kindOf.get(id)).filter((k) => !!k).sort((a, b) => b.seq - a.seq)[0];
     return {
+      workItem: refOf.get(t.id) ?? null,
       id: t.id,
       key: t.key,
       teamId: t.teamId,
@@ -179,7 +197,7 @@ export async function getTaskDetail(v: Viewer, key: string) {
   const level = viewerTeam.promptVisibility;
   const promptsVisible = level === "team" || (level === "owner" && t.ownerId === v.id);
 
-  const [signals, events, turns, contributors, links, byModel] = await Promise.all([
+  const [signals, events, turns, contributors, links, byModel, workItems, toolsConnected] = await Promise.all([
     db.select().from(signal).where(eq(signal.taskId, t.id)).orderBy(asc(signal.seq)),
     db
       .select({ event: taskEvent, actorName: user.name })
@@ -221,6 +239,8 @@ export async function getTaskDetail(v: Viewer, key: string) {
       .where(eq(call.taskId, t.id))
       .groupBy(call.model, session.harness, sql`${call.agentId} is not null`)
       .orderBy(desc(sql`sum(${call.estimatedCost})`)),
+    taskWorkItems(t.id),
+    db.$count(pmsConnection, eq(pmsConnection.orgId, v.orgId)).then((n) => n > 0),
   ]);
 
   if (promptsVisible && turns.some((x) => x.prompt)) {
@@ -279,7 +299,54 @@ export async function getTaskDetail(v: Viewer, key: string) {
     contributors,
     sessions: links.map((l) => ({ ...l, firstCallAt: l.firstCallAt.toISOString(), lastCallAt: l.lastCallAt.toISOString() })),
     costBreakdown: byModel,
+    /** Work items in Jira, monday.com or GitHub: linked ones and suggestions waiting for a click. */
+    workItems,
+    toolsConnected,
   };
+}
+
+// -- work items (spec/pms-integration.md § Correcting associations, § Dashboard) -------------------
+
+export type TaskWorkItem = Awaited<ReturnType<typeof taskWorkItems>>[number];
+
+/** A task's associations: linked work items and suggestions, each with how it was made. */
+async function taskWorkItems(taskId: string) {
+  const rows = await db
+    .select({ link: taskWorkItem, item: workItem, tool: pmsConnection.tool, container: pmsContainer.name, linkedByName: user.name })
+    .from(taskWorkItem)
+    .innerJoin(workItem, eq(workItem.id, taskWorkItem.workItemId))
+    .innerJoin(pmsConnection, eq(pmsConnection.id, workItem.connectionId))
+    .innerJoin(pmsContainer, eq(pmsContainer.id, workItem.containerId))
+    .leftJoin(user, eq(user.id, taskWorkItem.linkedBy))
+    .where(and(eq(taskWorkItem.taskId, taskId), inArray(taskWorkItem.state, ["linked", "suggested"])))
+    .orderBy(asc(taskWorkItem.state), asc(taskWorkItem.createdAt));
+  return rows.map(({ link, item, tool, container, linkedByName }) => ({
+    workItemId: item.id,
+    reference: item.reference,
+    title: item.title,
+    url: item.url,
+    statusLabel: item.statusLabel,
+    deleted: item.deletedAt !== null,
+    tool,
+    container,
+    state: link.state as "linked" | "suggested",
+    method: link.method,
+    confidence: link.confidence,
+    linkedByName,
+    createdAt: link.createdAt.toISOString(),
+    how: explain(link.method, link.evidence, link.confidence, linkedByName, link.state === "suggested"),
+  }));
+}
+
+/** How a link or suggestion came about, in a sentence: "Linked automatically: PAY-142 in branch pay-142-retry-uploads". */
+export function explain(method: AssociationMethod, e: AssociationEvidence, confidence: number | null, linkedByName: string | null, suggested: boolean): string {
+  const where = e.foundIn === "branch" ? `in branch ${e.source}` : e.foundIn === "commit" ? `in commit ${String(e.source ?? "").slice(0, 7)}` : e.foundIn === "pr_title" || e.foundIn === "pr_body" ? "in a pull request" : e.foundIn === "prompt" ? "in a prompt" : null;
+  if (method === "manual" || method === "create") return `Linked by ${linkedByName ?? "someone"}`;
+  if (method === "push") return "Created by Ambiently for this task";
+  if (method === "suggestion") return `${suggested ? "Suggested" : "Linked"}: its title is close to this task${confidence !== null ? ` (${Math.round(confidence * 100)}%)` : ""}`;
+  const ref = e.reference ?? "";
+  if (suggested) return `Suggested: ${ref} ${where ?? "mentioned"}`.trim();
+  return linkedByName ? `Linked by ${linkedByName}` : `Linked automatically: ${ref}${where ? ` ${where}` : ""}`;
 }
 
 /** People who can own tasks in a team, for the assignee pickers. */

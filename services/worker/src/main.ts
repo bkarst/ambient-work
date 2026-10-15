@@ -5,6 +5,7 @@ import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";
 import { processHookEvents, type DroppedHookEvents } from "./hooks";
+import { FakeRegistry, pollConnections, processToolEvents, seedFakes, sweepAssociations, sweepLinkWrites, type DroppedToolEvent, type IntegrationDeps } from "./integrations";
 import { collectDatabase, collectQueue, metrics, serveMetrics } from "./metrics";
 import { payloadStorage } from "./payload-vault";
 import { Prices } from "./pricing";
@@ -41,6 +42,20 @@ if (!drain) {
   const setAside = (note: DroppedHookEvents) => notes.xadd(`${config.stream}:dead`, "*", "hooks", JSON.stringify({ ...note, at: new Date().toISOString() }));
   every(2000, "hooks", () => processHookEvents(db, { prices, model, setAside }));
 
+  // Jira, monday.com and GitHub (spec/pms-integration.md): changes from the tools, the association
+  // step, the links written back, and polling as the backstop for webhooks. A tool event given up
+  // on is noted beside the call records set aside, like a hook session.
+  const fakes = config.pmsFake ? new FakeRegistry() : null;
+  if (fakes) seedFakes(fakes);
+  const integrations: IntegrationDeps = {
+    keys: storage.keys, fakes, model, dashboardUrl: config.dashboardUrl,
+    setAside: (note: DroppedToolEvent) => notes.xadd(`${config.stream}:dead`, "*", "pms", JSON.stringify({ ...note, at: new Date().toISOString() })),
+  };
+  every(2000, "tool-events", () => processToolEvents(db, integrations));
+  every(10_000, "associations", () => sweepAssociations(db, integrations));
+  every(30_000, "link-writes", () => sweepLinkWrites(db, integrations));
+  every(5 * 60_000, "polling", () => pollConnections(db, integrations), true);
+
   // Every step of retention deletes what is already past its date, so several workers doing it at once is harmless.
   every(60 * 60_000, "retention", async () => {
     const removed = await sweepRetention(db, storage.vault);
@@ -73,7 +88,7 @@ if (!drain) {
 }
 
 console.log(
-  `[worker] consuming ${config.stream}; summarizer ${config.model ? "on" : "off (first-prompt titles)"}; segmentation by ${config.model ? "prompt meaning" : "branch and timing"}; payloads ${storage.vault ? "stored" : "not stored"}`,
+  `[worker] consuming ${config.stream}; summarizer ${config.model ? "on" : "off (first-prompt titles)"}; segmentation by ${config.model ? "prompt meaning" : "branch and timing"}; payloads ${storage.vault ? "stored" : "not stored"}; integrations ${config.pmsFake ? "on fakes" : "on"}`,
 );
 const stats = await runConsumer(db, redis, {
   stream: config.stream, signal: abort.signal, drain, storage, systemUserId: config.systemUserId, enrollmentUserId: config.enrollmentUserId, keepStaged: config.keepStaged,

@@ -1,4 +1,5 @@
-// The product's own model calls: summaries and task segmentation. They go through the proxy under
+// The product's own model calls: summaries, task segmentation and the question of which work items'
+// titles are close to a task's (integrations/associate.ts). They go through the proxy under
 // the system key and carry the overhead tag, so the engine counts their cost and never treats them
 // as work (spec § Cost). This is the one place that builds such a request.
 import type { ModelConfig } from "./config";
@@ -9,7 +10,7 @@ export interface ModelRequest {
   user: string;
   maxTokens: number;
   /** Which feature is asking: the second overhead tag, and the call's `overhead` kind. */
-  purpose: "summarizer" | "segmenter";
+  purpose: "summarizer" | "segmenter" | "associate";
   timeoutMs?: number;
 }
 

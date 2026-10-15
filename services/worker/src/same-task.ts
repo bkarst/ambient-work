@@ -9,6 +9,7 @@ import type { ModelConfig } from "./config";
 import { metrics } from "./metrics";
 import { chatCompletion } from "./model";
 import { redact } from "./redact";
+import { keysIn, namedTasks } from "./segmentation";
 import type { Transcript } from "./transcript";
 import { newTurnPrompt } from "./turns";
 
@@ -24,7 +25,6 @@ export interface SameTaskHint {
 
 /** Below this many words a prompt rarely states a goal of its own ("yes", "do the fix", "same for Codex"). */
 export const SHORT_PROMPT_WORDS = 6;
-const TASK_KEY = /\b[A-Za-z][A-Za-z0-9]{1,9}-\d+\b/;
 const TIMEOUT_MS = 8_000;
 
 const SYSTEM = [
@@ -48,13 +48,16 @@ export async function sameTaskHint(db: Db, adapter: HarnessAdapter, transcript: 
   const prompt = newest && newTurnPrompt(transcript.messages, [newest], adapter);
   if (!prompt) return null;
   const text = redact(prompt);
-  if (TASK_KEY.test(text)) return null;
 
   const [s] = await db
     .select({ orgId: session.orgId, currentTaskId: session.currentTaskId })
     .from(session)
     .where(and(eq(session.harness, adapter.id), eq(session.externalSessionId, ref.sessionId)));
   if (!s?.currentTaskId) return null;
+  // A prompt that names an Ambiently task by key has said which task it is. A key that names a
+  // work item in a connected Jira project, or no task at all, has not: people mention other work
+  // while they work, and the question is still asked.
+  if ((await namedTasks(db, s.orgId, keysIn(text))).length) return null;
   const [[o], [current]] = await Promise.all([
     db.select({ killSwitch: org.killSwitch, model: org.summarizerModel }).from(org).where(eq(org.id, s.orgId)),
     db.select({ title: task.title, status: task.status, archivedAt: task.archivedAt }).from(task).where(eq(task.id, s.currentTaskId)),

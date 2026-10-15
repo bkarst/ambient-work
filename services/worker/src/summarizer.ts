@@ -135,7 +135,8 @@ export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): P
 
     // Edits win: a field a user has edited is locked, and the new text becomes a suggested update.
     const suggestion: TaskSuggestion = { summaryId: row.id };
-    const patch: Partial<typeof task.$inferInsert> = { keywords: out.keywords, lastSummarizedAt: new Date(), summaryDueAt: null };
+    // A fresh title is what the association step compares with work items, so it looks at the task again.
+    const patch: Partial<typeof task.$inferInsert> = { keywords: out.keywords, lastSummarizedAt: new Date(), summaryDueAt: null, associationDueAt: new Date() };
     for (const f of ["title", "description"] as const) {
       if (out[f] === t[f]) continue;
       if (t.fieldLocks[f]) suggestion[f] = out[f];

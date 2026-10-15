@@ -1,9 +1,9 @@
 // Task segmentation (spec § Task detection and summarization): which task a new turn belongs to.
 // Cheap signals decide: an explicit task key, the same branch, a short gap, or a recent open task
 // on the same repository and branch. Runs inside the transaction that processes the call.
-import { membership, session, task, taskEvent, taskLink, team, teamRepo, type LinkMethod, type Tx } from "@ambiently/db";
-import { and, desc, eq, gte, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { membership, pmsConnection, pmsContainer, session, task, taskEvent, taskLink, team, teamRepo, type LinkMethod, type Tx } from "@ambiently/db";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { repoMatches } from "./repos";
 import { isDefaultBranch } from "./status";
 import { allocateTaskKey } from "./tasks";
 import type { Verdict } from "./same-task";
@@ -18,19 +18,38 @@ type TaskRow = typeof task.$inferSelect;
 
 const TASK_KEY = /\b([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b/g;
 
-function keysIn(text: string | null | undefined): string[] {
+/** Everything shaped like a task key (`PAY-142`) in the text, uppercased. */
+export function keysIn(text: string | null | undefined): string[] {
   return text ? [...text.matchAll(TASK_KEY)].map((m) => m[1].toUpperCase()) : [];
 }
 
 /**
- * Until git output names the repository, a session only knows its directory name, so `payments-api`
- * has to match a mapped or recorded `acme/payments-api`, and once it does know, `acme/payments-api`
- * has to match a board that was opened under the bare `payments-api`.
+ * The key prefixes of the org's connected Jira projects. Teams on Jira name branches and commits
+ * after issues, and a new board's prefix is the first letters of its repository's name, so a Jira
+ * project for the same code often has the same key. A key with one of these prefixes names a work
+ * item in Jira: it is evidence for an association and never selects an Ambiently task, whatever
+ * task shares the key (spec/pms-integration.md § Today's key matching breaks this rule).
  */
-function repoMatches(column: AnyPgColumn, repo: string) {
-  const slash = repo.lastIndexOf("/");
-  if (slash < 0) return or(eq(column, repo), like(column, `%/${repo}`))!;
-  return or(eq(column, repo), eq(column, repo.slice(slash + 1)))!;
+async function foreignPrefixes(tx: Tx, orgId: string): Promise<Set<string>> {
+  const rows = await tx
+    .select({ key: pmsContainer.key })
+    .from(pmsContainer)
+    .innerJoin(pmsConnection, eq(pmsConnection.id, pmsContainer.connectionId))
+    .where(and(eq(pmsContainer.orgId, orgId), eq(pmsConnection.tool, "jira"), isNotNull(pmsContainer.key)));
+  return new Set(rows.map((r) => r.key!.toUpperCase()));
+}
+
+/**
+ * The Ambiently tasks that `keys` name: existing, unarchived, and outside any connected Jira
+ * project's namespace. The same rule decides linking here and the same-task question (same-task.ts),
+ * so a Jira key never selects a task and never silences the question either.
+ */
+export async function namedTasks(tx: Tx, orgId: string, keys: string[]): Promise<TaskRow[]> {
+  if (!keys.length) return [];
+  const foreign = await foreignPrefixes(tx, orgId);
+  const own = keys.filter((k) => !foreign.has(k.slice(0, k.indexOf("-"))));
+  if (!own.length) return [];
+  return tx.select().from(task).where(and(eq(task.orgId, orgId), inArray(task.key, own), isNull(task.archivedAt)));
 }
 
 /** The repository's own name: `acme/payments-api` → `payments-api`. */
@@ -88,10 +107,7 @@ async function explicitTask(
     ...keysIn(prompt).map((key) => ({ key, method: "key" as const })),
   ];
   if (!candidates.length) return null;
-  const rows = await tx
-    .select()
-    .from(task)
-    .where(and(eq(task.orgId, orgId), inArray(task.key, candidates.map((c) => c.key)), isNull(task.archivedAt)));
+  const rows = await namedTasks(tx, orgId, candidates.map((c) => c.key));
   for (const c of candidates) {
     const found = rows.find((r) => r.key === c.key);
     if (found) return { task: found, method: c.method };

@@ -53,7 +53,11 @@ export function ActionForm({
 }
 
 /** A form whose result is a secret shown once, with a button to copy it: a new router key and the line that installs it. */
-export function SecretForm({ action, children, submit }: { action: Action; children?: React.ReactNode; submit: string }) {
+export function SecretForm({
+  action, children, submit, pendingLabel = "Creating…", copyLabel = "Copy command",
+}: {
+  action: Action; children?: React.ReactNode; submit: string; pendingLabel?: string; copyLabel?: string;
+}) {
   const [state, formAction, pending] = useActionState(action, START);
   const [copied, setCopied] = useState(false);
   return (
@@ -61,7 +65,7 @@ export function SecretForm({ action, children, submit }: { action: Action; child
       {children}
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className="h-8 rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-raised disabled:opacity-60">
-          {pending ? "Creating…" : submit}
+          {pending ? pendingLabel : submit}
         </button>
         <p aria-live="polite" className={`text-meta ${state.ok ? "text-muted" : "text-attn"}`}>
           {state.message}
@@ -75,7 +79,7 @@ export function SecretForm({ action, children, submit }: { action: Action; child
             onClick={() => void navigator.clipboard.writeText(state.secret!).then(() => setCopied(true))}
             className="h-8 w-fit rounded-md border border-line bg-surface px-3 text-body text-ink hover:bg-raised"
           >
-            {copied ? "Copied" : "Copy command"}
+            {copied ? "Copied" : copyLabel}
           </button>
         </div>
       )}
@@ -99,6 +103,7 @@ export function RowAction({ action, children }: { action: (prev: FormState) => P
 const SECTIONS = [
   { href: "/settings/teams", label: "Teams", orgOnly: false },
   { href: "/settings/people", label: "People", orgOnly: true },
+  { href: "/settings/integrations", label: "Integrations", orgOnly: true },
   { href: "/settings/unattributed", label: "Unattributed", orgOnly: false },
   { href: "/settings/audit", label: "Audit log", orgOnly: true },
 ];

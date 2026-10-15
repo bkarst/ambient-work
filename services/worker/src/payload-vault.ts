@@ -90,16 +90,18 @@ export interface PayloadStorage {
   pointers: Pointers;
   /** Null when the worker keeps no payloads: bodies are parsed and discarded. */
   vault: PayloadVault | null;
+  /** The per-org keys, for anything else sealed with them (connection credentials). Null without a master key. */
+  keys: KeyRing | null;
 }
 
 export function payloadStorage(db: Db, cfg: Config["payloads"]): PayloadStorage {
   const pointers = new Pointers(cfg.bucket || cfg.s3.endpoint || cfg.s3.accessKeyId ? s3Client(cfg.s3) : null);
-  if (!cfg.bucket && !cfg.dir) return { pointers, vault: null };
+  const keys = cfg.masterKey ? new WrappedKeyRing(db, Buffer.from(cfg.masterKey, "base64")) : null;
+  if (!cfg.bucket && !cfg.dir) return { pointers, vault: null, keys };
   if (!cfg.masterKey) {
     if (cfg.bucket) throw new Error("AMBIENT_PAYLOAD_MASTER_KEY is required to store payloads in a bucket");
     console.warn("[worker] AMBIENT_PAYLOAD_MASTER_KEY is not set: payloads are stored unencrypted in AMBIENT_PAYLOAD_DIR");
   }
-  const keys = cfg.masterKey ? new WrappedKeyRing(db, Buffer.from(cfg.masterKey, "base64")) : null;
   const store = cfg.bucket ? new S3Store(s3Client(cfg.s3), cfg.bucket) : new FileStore(cfg.dir!);
-  return { pointers, vault: new PayloadVault(store, keys, pointers) };
+  return { pointers, vault: new PayloadVault(store, keys, pointers), keys };
 }

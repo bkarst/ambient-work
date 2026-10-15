@@ -392,9 +392,14 @@ The seed's scenarios already make GitHub activity: in `flakyLoginTest` Dana comm
 
 ### Sandbox and credentials
 
-- A GitHub organization owned by Ambiently for testing, with a test repository, an environment named `production`, and a development copy of the app (never the production app) installed on it.
-- Credentials reach the live tests as `TEST_GITHUB_*`, and those tests run only when the variables are set, like the bucket test with `TEST_S3_ENDPOINT`.
-- Organization webhook payloads are captured by hand when fixtures are refreshed, since they need a public URL; the weekly run covers the API.
+The accounts this needs are listed with Jira's and monday.com's, under Prerequisites: accounts for development in `pms-integration.md`. In short:
+
+- a GitHub organization owned by Ambiently for testing, on the Free plan, with two GitHub users;
+- two public repositories in it, one with an environment named `production`;
+- a development copy of the app (never the production app) installed on it;
+- a second organization for installs from outside.
+
+Credentials reach the live tests as `TEST_GITHUB_*`, and those tests run only when the variables are set. Organization webhook payloads are captured by hand through a tunnel when fixtures are refreshed; the weekly run covers the API.
 
 ## Open decisions
 

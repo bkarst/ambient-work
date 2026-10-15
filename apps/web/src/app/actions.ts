@@ -4,8 +4,10 @@ import type { TaskStatus } from "@ambiently/db";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { editTask, moveTask, planTask, resolveSuggestion, resumeAuto, setCriterion } from "@/lib/mutations";
-import { DEV_USER_COOKIE, devAuthEnabled, getViewer } from "@/lib/viewer";
+import { ZodError } from "zod";
+import type { FormState } from "@/components/settings-form";
+import { acceptTaskWorkItem, dismissTaskWorkItem, editTask, linkTaskWorkItemByReference, moveTask, planTask, resolveSuggestion, resumeAuto, setCriterion, unlinkTaskWorkItem, type RemovalReason } from "@/lib/mutations";
+import { AccessError, DEV_USER_COOKIE, devAuthEnabled, getViewer } from "@/lib/viewer";
 
 // Every action re-reads the viewer and the mutation re-checks their rights: Server Functions are
 // reachable by direct POST, not only through this UI.
@@ -70,4 +72,48 @@ export async function switchDevUserAction(formData: FormData) {
   (await cookies()).set(DEV_USER_COOKIE, String(formData.get("userId")), { httpOnly: true, sameSite: "lax", path: "/" });
   refresh();
   redirect("/");
+}
+
+// -- work items (spec/pms-integration.md § Correcting associations) ---------------------------------
+
+/** "Not this work item", with an optional reason and, when the link came from a branch, a block on that branch. */
+export async function unlinkWorkItemAction(key: string, formData: FormData): Promise<FormState> {
+  try {
+    await unlinkTaskWorkItem(await getViewer(), key, {
+      workItemId: String(formData.get("workItemId") ?? ""),
+      reason: (String(formData.get("reason") ?? "") || undefined) as RemovalReason | undefined,
+      blockBranch: formData.get("blockBranch") === "on",
+    });
+    refresh();
+    return { ok: true, message: "Removed" };
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+export async function acceptWorkItemAction(key: string, workItemId: string) {
+  await acceptTaskWorkItem(await getViewer(), key, workItemId);
+  refresh();
+}
+
+export async function dismissWorkItemAction(key: string, workItemId: string) {
+  await dismissTaskWorkItem(await getViewer(), key, workItemId);
+  refresh();
+}
+
+/** Links a work item by its reference, as written in the tool. */
+export async function linkWorkItemAction(key: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  try {
+    const reference = await linkTaskWorkItemByReference(await getViewer(), key, String(formData.get("reference") ?? ""));
+    refresh();
+    return { ok: true, message: `Linked ${reference}` };
+  } catch (err) {
+    return failed(err);
+  }
+}
+
+function failed(err: unknown): FormState {
+  if (err instanceof AccessError) return { ok: false, message: err.message };
+  if (err instanceof ZodError) return { ok: false, message: err.issues[0]?.message ?? "Check the form" };
+  throw err;
 }
