@@ -1,0 +1,70 @@
+# The weekly live run (spec/pms-integration.md § Testing strategy, Live sandbox): the Jira and
+# monday.com adapters against the real sandbox site and account, so a change on the tools' side is
+# seen within a week. Each job makes one issue or item, labeled as Ambiently's test, and removes it.
+# Without its TEST_* secrets a job's tests skip, and it says so. Webhooks need a tunnel that answers
+# monday.com's challenge, so they are captured by hand when fixtures are refreshed, not here. GitHub
+# joins once phase 7 of spec/integrations-implementation-plan.md lands.
+#
+# Secrets: TEST_JIRA_CLIENT_ID and TEST_JIRA_CLIENT_SECRET (a service account's OAuth 2.0 credential),
+# TEST_MONDAY_TOKEN. Variables: TEST_JIRA_PROJECT (a project where that account may create and delete
+# issues), TEST_MONDAY_BOARD (a board id).
+name: Live
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+env:
+  LIVE: "1"
+  TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/ambient_work_test
+  TEST_JIRA_CLIENT_ID: ${{ secrets.TEST_JIRA_CLIENT_ID }}
+  TEST_JIRA_CLIENT_SECRET: ${{ secrets.TEST_JIRA_CLIENT_SECRET }}
+  TEST_JIRA_PROJECT: ${{ vars.TEST_JIRA_PROJECT }}
+  TEST_MONDAY_TOKEN: ${{ secrets.TEST_MONDAY_TOKEN }}
+  TEST_MONDAY_BOARD: ${{ vars.TEST_MONDAY_BOARD }}
+
+jobs:
+  live:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Jira
+            needs: TEST_JIRA_CLIENT_ID TEST_JIRA_CLIENT_SECRET TEST_JIRA_PROJECT
+            run: pnpm --filter @ambiently/worker exec vitest run test/live/jira.test.ts test/live/jira-e2e.test.ts
+          - name: monday.com
+            needs: TEST_MONDAY_TOKEN TEST_MONDAY_BOARD
+            run: pnpm --filter @ambiently/worker exec vitest run test/live/monday.test.ts
+          - name: Dashboard
+            needs: TEST_JIRA_CLIENT_ID TEST_JIRA_CLIENT_SECRET TEST_JIRA_PROJECT TEST_MONDAY_TOKEN TEST_MONDAY_BOARD
+            run: pnpm --filter web exec vitest run test/live-integrations.test.ts
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ambient_work_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Say what is missing
+        run: |
+          missing=""
+          for name in ${{ matrix.needs }}; do [ -n "${!name}" ] || missing="$missing $name"; done
+          if [ -n "$missing" ]; then echo "::warning::Not set:$missing. The ${{ matrix.name }} live tests skip."; fi
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ${{ matrix.run }}

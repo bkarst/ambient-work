@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { acceptTieAction, addRepoAction, removeMemberAction, removeRepoAction, reviewUnlinkAction, setMemberAction, tieRepoAction, untieRepoAction, updateTeamAction } from "@/app/settings-actions";
+import { acceptTieAction, addRepoAction, removeMemberAction, removeRepoAction, reviewUnlinkAction, setMemberAction, setPushTargetAction, tieRepoAction, untieRepoAction, updateTeamAction } from "@/app/settings-actions";
 import { ActionForm, RowAction } from "@/components/settings-form";
 import { clock, TOOL_LABEL } from "@/lib/format";
 import { cell, field, label } from "@/lib/form-styles";
 import { reviewLinks } from "@/lib/work-item-queries";
 import { teamSettings, type TeamSettings } from "@/lib/settings-queries";
 
-const TIE_SOURCE = { inferred: "learned from references", name: "matched by name", picked: "picked while linking", admin: "set by hand" } as const;
+const TIE_SOURCE = { inferred: "learned from references", name: "matched by name", picked: "picked while linking", admin: "set by hand", created: "created by Ambiently for it" } as const;
 import { AccessError, getViewer } from "@/lib/viewer";
 
 const VISIBILITY = {
@@ -143,6 +143,7 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ p
                         </span>
                         <span className="flex items-center gap-2">
                           {k.state === "proposed" && <RowAction action={acceptTieAction.bind(null, t.id, r.repo, k.containerId)}>Accept</RowAction>}
+                          {k.state === "active" && k.mode === "push" && !k.pushTarget && <RowAction action={setPushTargetAction.bind(null, t.id, r.repo, k.containerId)}>Make push target</RowAction>}
                           <RowAction action={untieRepoAction.bind(null, t.id, r.repo, k.containerId)}>{k.state === "proposed" ? "Decline" : "Untie"}</RowAction>
                         </span>
                       </li>

@@ -2,7 +2,7 @@
 // who did what in the activity log, and tells open boards to refresh.
 import "server-only";
 import { auditLog, membership, pmsContainer, task, taskEvent, taskLink, workItem, TASK_STATUSES, type TaskStatus, type Tx } from "@ambiently/db";
-import { acceptSuggestion, adapterFor, containerRefs, dismissSuggestion, linkWorkItem, liveConnections, unlinkWorkItem, upsertWorkItem, type RemovalReason } from "@ambiently/worker/integrations";
+import { acceptSuggestion, adapterFor, containerRefs, dismissSuggestion, linkWorkItem, liveConnections, scheduleTaskLinks, unlinkWorkItem, upsertWorkItem, type RemovalReason } from "@ambiently/worker/integrations";
 import { allocateTaskKey, notifyTask, refreshStatus } from "@ambiently/worker/tasks";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -32,6 +32,8 @@ export async function moveTask(v: Viewer, key: string, status: TaskStatus) {
       .update(task)
       .set({ status, statusSource: "manual", evidence: [], flags: {}, fieldLocks: { ...t.fieldLocks, status: true } })
       .where(eq(task.id, t.id));
+    // A work item push mode created for it moves with it, on the link's debounce.
+    await scheduleTaskLinks(tx, t.id, new Date());
     await tx.insert(taskEvent).values({
       orgId: t.orgId, taskId: t.id, kind: "status_change", field: "status", from: t.status, to: status, source: "user", actorId: v.id,
     });
@@ -54,6 +56,7 @@ export async function resumeAuto(v: Viewer, key: string) {
       .from(taskLink)
       .where(and(eq(taskLink.taskId, t.id), isNull(taskLink.unlinkedAt)));
     await tx.update(task).set({ fieldLocks: locks, statusSource: "auto" }).where(eq(task.id, t.id));
+    await scheduleTaskLinks(tx, t.id, new Date());
     if (linked) {
       await refreshStatus(tx, t.id, "rule", { force: true, actorId: v.id });
     } else if (t.origin === "planned" && t.status !== "planned") {
@@ -103,6 +106,8 @@ export async function editTask(v: Viewer, key: string, input: TaskPatch) {
       if (patch[f] !== undefined && patch[f] !== t[f]) logged.push([f, t[f], patch[f] ?? null]);
     }
     await tx.update(task).set({ ...patch, fieldLocks: locks }).where(eq(task.id, t.id));
+    // An edited title or description is what push mode writes; a task gone private drops out of the totals.
+    await scheduleTaskLinks(tx, t.id, new Date());
     if (logged.length) {
       await tx.insert(taskEvent).values(
         logged.map(([field, from, to]) => ({ orgId: t.orgId, taskId: t.id, kind: "edit" as const, field, from, to, source: "user" as const, actorId: v.id })),

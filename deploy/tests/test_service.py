@@ -119,6 +119,28 @@ class RedisProtocolTest(unittest.TestCase):
         self.assertIn("dropped 40 hook events of session s-9 (claude_code)", out.getvalue())
         self.assertIn("1 could not be put back", err.getvalue())
 
+    def test_retry_clears_notes_of_tool_events_and_never_puts_them_on_the_stream(self) -> None:
+        note = json.dumps({"orgId": "o", "connectionId": "c-1", "tool": "monday", "kind": "work_item_changed", "error": "boom", "at": "2026-10-15T10:00:00Z"})
+        dead = [["1-0", ["pms", note]], ["2-0", ["data", '{"call_id":"a"}']]]
+        sent = []
+
+        def fake(env, *commands):
+            sent.extend(commands)
+            return [dead] if commands[0][0] == "XRANGE" else ["9-0"] if commands[0][0] == "XADD" else [1]
+
+        out = io.StringIO()
+        with mock.patch.object(service, "redis", side_effect=fake), mock.patch.object(service, "dotenv", return_value={}), contextlib.redirect_stdout(out):
+            code = service.retry()
+        self.assertEqual(code, 0)
+        self.assertEqual(sent[1:], [["XADD", "ambient:calls", "*", "data", '{"call_id":"a"}'], ["XDEL", "ambient:calls:dead", "2-0", "1-0"]])
+        self.assertIn("gave up on a monday work_item_changed event of connection c-1", out.getvalue())
+        self.assertIn("A tool event cannot be given back", out.getvalue())
+
+    def test_tool_notes_are_counted_by_tool(self) -> None:
+        entries = [["1-0", ["data", "{}"]], ["2-0", ["pms", json.dumps({"tool": "jira"})]], ["3-0", ["pms", json.dumps({"tool": "jira"})]], ["4-0", ["hooks", "{}"]], ["5-0", ["pms", "not json"]]]
+        with mock.patch.object(service, "redis", return_value=[entries]):
+            self.assertEqual(service.tool_notes({}), {"jira": 2, "tool": 1})
+
     def test_waiting_without_the_group_counts_the_stream(self) -> None:
         # XINFO GROUPS on a stream that does not exist yet is an error reply.
         with mock.patch.object(service, "redis", return_value=[service.RedisError("ERR no such key"), 7, 0]):
@@ -171,6 +193,13 @@ class UptimeTest(unittest.TestCase):
 
 
 class ChosenTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # The parts depend on .env and on what launchd has installed; on this machine, neither counts.
+        for name, value in (("dotenv", {}), ("installed", None)):
+            patcher = mock.patch.object(service, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_parts_in_order_or_all(self) -> None:
         self.assertEqual(service.chosen(["web", "proxy"]), ["proxy", "web"])
         self.assertEqual(service.chosen([]), list(service.PARTS))
@@ -198,6 +227,130 @@ class AgentPlistTest(unittest.TestCase):
         self.assertEqual(proxy["ProcessType"], "Interactive")
         self.assertNotIn("MODE", worker["EnvironmentVariables"])
         self.assertNotIn("ProcessType", worker)
+
+
+class ToolRowsTest(unittest.TestCase):
+    TEXT = "\n".join([
+        "# HELP ambient_pms_connections Connections to tools, by tool and state.",
+        "# TYPE ambient_pms_connections gauge",
+        'ambient_pms_connections{tool="jira",state="connected"} 1',
+        'ambient_pms_connections{tool="monday",state="connected"} 2',
+        'ambient_pms_budget_remaining{tool="monday"} 640',
+        'ambient_pms_budget_limit{tool="monday"} 1000',
+        'ambient_worker_calls_total{result="processed"} 12',
+        'ambient_odd{note="say \\"hi\\""} 1',
+        "ambient_worker_up 1",
+    ])
+
+    def test_reads_the_text_format_as_the_worker_writes_it(self) -> None:
+        samples = service.parse_metrics(self.TEXT)
+        self.assertIn(("ambient_pms_connections", {"tool": "monday", "state": "connected"}, 2.0), samples)
+        self.assertIn(("ambient_worker_up", {}, 1.0), samples)
+        self.assertIn(("ambient_odd", {"note": 'say \\"hi\\"'}, 1.0), samples)
+
+    def test_a_row_per_connected_tool_green_with_monday_s_calls_left(self) -> None:
+        rows = service.tool_rows(service.parse_metrics(self.TEXT), {}, 9465)
+        self.assertEqual([(r["name"], r["state"], r["level"]) for r in rows], [("jira", "connected", "green"), ("monday", "connected", "green")])
+        self.assertEqual(rows[1]["detail"], "2 connections, 640 of 1,000 calls left today")
+        self.assertEqual(service.tool_rows(service.parse_metrics("ambient_worker_up 1"), {}, 9465), [])
+
+    def test_red_on_a_failing_credential_an_event_set_aside_silent_webhooks_or_no_calls_left(self) -> None:
+        def state(lines: list, notes: dict = None) -> tuple:
+            [r] = service.tool_rows(service.parse_metrics("\n".join(lines)), notes or {}, 9465)
+            return r["state"], r["level"]
+
+        self.assertEqual(state(['ambient_pms_connections{tool="jira",state="credential_failed"} 1']), ("credential failing", "red"))
+        self.assertEqual(state(['ambient_pms_connections{tool="jira",state="connected"} 1'], {"jira": 2}), ("2 set aside", "red"))
+        # A tool can have events set aside even after its last connection went.
+        self.assertEqual(state([], {"monday": 1}), ("1 set aside", "red"))
+        self.assertEqual(state(['ambient_pms_connections{tool="monday",state="connected"} 1', 'ambient_pms_budget_remaining{tool="monday"} 0', 'ambient_pms_budget_limit{tool="monday"} 1000']), ("out of calls", "red"))
+        silent = ['ambient_pms_connections{tool="monday",state="connected"} 1', 'ambient_pms_missed_last_hour{tool="monday"} 3']
+        self.assertEqual(state(silent), ("webhooks silent", "red"))
+        # One or two can be a webhook still in flight when the poll ran.
+        self.assertEqual(state(silent[:1] + ['ambient_pms_missed_last_hour{tool="monday"} 2']), ("connected", "green"))
+        self.assertEqual(state(['ambient_pms_connections{tool="jira",state="waiting_for_webhook"} 1']), ("polling", "green"))
+
+    def test_no_metrics_is_shown_and_not_trouble(self) -> None:
+        [row] = service.tool_rows(None, {}, 9465)
+        self.assertEqual((row["name"], row["state"], row["level"]), ("tools", "no metrics", "yellow"))
+        self.assertIn(":9465", row["detail"])
+        green = [{"name": name, "state": "", "level": "green", "detail": "", "note": ""} for name in service.PARTS + ("postgres", "redis")]
+        out = io.StringIO()
+        with mock.patch.object(service, "check", return_value=green + [row]), mock.patch.object(service, "installed", return_value={"Label": "x"}), contextlib.redirect_stdout(out):
+            self.assertEqual(service.status(as_json=True), 0)
+
+    def test_the_worker_serves_metrics_on_the_default_port_unless_env_names_one(self) -> None:
+        self.assertEqual(service.worker_metrics_port({}), 9465)
+        self.assertEqual(service.worker_metrics_port({"AMBIENT_WORKER_METRICS_PORT": "9500"}), 9500)
+        self.assertEqual(service.worker_metrics_port({"AMBIENT_WORKER_METRICS_PORT": "0"}), 0)
+        self.assertIsNone(service.worker_metrics(0))
+
+
+class TunnelTest(unittest.TestCase):
+    URL = "https://callum-rhapsodistic-marion.ngrok-free.dev"
+
+    def test_runs_only_for_an_ngrok_domain_over_https(self) -> None:
+        self.assertEqual(service.tunnel_url({"AMBIENT_WEBHOOK_URL": self.URL + "/"}), self.URL)
+        self.assertIsNone(service.tunnel_url({"AMBIENT_WEBHOOK_URL": "https://hooks.acme.example"}))
+        self.assertIsNone(service.tunnel_url({"AMBIENT_WEBHOOK_URL": "http://x.ngrok-free.dev"}))
+        self.assertIsNone(service.tunnel_url({"AMBIENT_WEBHOOK_URL": ""}))
+        self.assertIsNone(service.tunnel_url({}))
+        # A host that only ends in the same letters is not ngrok's.
+        self.assertIsNone(service.tunnel_url({"AMBIENT_WEBHOOK_URL": "https://evilngrok-free.dev"}))
+
+    def test_forwards_the_dashboard_behind_the_policy_with_the_inspector_off(self) -> None:
+        cmd = service.tunnel_command(self.URL)
+        self.assertEqual(cmd[:3], ["ngrok", "http", "4100"])
+        self.assertEqual(cmd[cmd.index("--url") + 1], self.URL)
+        self.assertEqual(cmd[cmd.index("--traffic-policy-file") + 1], str(service.TUNNEL_POLICY))
+        self.assertTrue(service.TUNNEL_POLICY.exists())
+        self.assertIn("--inspect=false", cmd)
+
+    def test_is_a_part_while_wanted_or_installed(self) -> None:
+        with mock.patch.object(service, "installed", return_value=None):
+            self.assertEqual(service.service_parts({"AMBIENT_WEBHOOK_URL": self.URL}), service.PARTS + ("tunnel",))
+            self.assertEqual(service.service_parts({}), service.PARTS)
+            with mock.patch.object(service, "dotenv", return_value={"AMBIENT_WEBHOOK_URL": self.URL}):
+                self.assertEqual(service.chosen([]), list(service.PARTS) + ["tunnel"])
+                self.assertEqual(service.chosen(["tunnel"]), ["tunnel"])
+            with mock.patch.object(service, "dotenv", return_value={}):
+                with self.assertRaises(service.Problem):
+                    service.chosen(["tunnel"])
+        # Installed and no longer wanted, it can still be stopped.
+        with mock.patch.object(service, "installed", return_value={"Label": "x"}):
+            self.assertIn("tunnel", service.service_parts({}))
+
+    LOG = [
+        't=2026-10-15T10:00:00-0500 lvl=info msg="open config file" path="/Users/x/ngrok.yml" err=nil',
+        't=2026-10-15T10:00:01-0500 lvl=info msg="client session established" obj=tunnels.session',
+        't=2026-10-15T10:00:01-0500 lvl=info msg="started tunnel" obj=tunnels name=command_line addr=http://localhost:4100 url=https://callum-rhapsodistic-marion.ngrok-free.dev',
+    ]
+
+    def test_reads_ngrok_s_log(self) -> None:
+        self.assertEqual(service.tunnel_state(self.LOG[:1]), ("connecting", ""))
+        self.assertEqual(service.tunnel_state(self.LOG), ("online", ""))
+        lost = self.LOG + ['t=2026-10-15T11:00:00-0500 lvl=warn msg="failed to reconnect session" obj=tunnels.session err="dial tcp: lookup connect.ngrok-agent.com: no such host"']
+        self.assertEqual(service.tunnel_state(lost), ("connecting", "dial tcp: lookup connect.ngrok-agent.com: no such host"))
+        self.assertEqual(service.tunnel_state(lost + [self.LOG[1]]), ("online", ""))
+        taken = ['t=2026-10-15T10:00:01-0500 lvl=eror msg="session closing" obj=tunnels.session err="failed to start tunnel: The endpoint is already online. ERR_NGROK_334"']
+        self.assertEqual(service.tunnel_state(taken)[0], "failed")
+        crashed = ['t=2026-10-15T10:00:01-0500 lvl=crit msg="command failed" err="authentication failed: Your account could not be authenticated."']
+        self.assertEqual(service.tunnel_state(crashed), ("failed", "authentication failed: Your account could not be authenticated."))
+        # A normal stop closes the session with no error.
+        self.assertEqual(service.tunnel_state(self.LOG + ['lvl=info msg="session closing" obj=tunnels.session err=<nil>'])[0], "online")
+
+    def test_rows_red_when_off_or_failing_and_yellow_while_reconnecting(self) -> None:
+        def row(state, lines, url=self.URL):
+            r = service.tunnel_row(url, state, lines, "running 3m")
+            return r["state"], r["level"]
+
+        self.assertEqual(row({"pid": "9", "state": "running"}, self.LOG), ("running 3m", "green"))
+        self.assertEqual(row(None, []), ("off", "red"))
+        self.assertEqual(row({"pid": "9"}, ['lvl=crit msg="command failed" err="authentication failed"']), ("failing", "red"))
+        self.assertEqual(row({"pid": "9"}, self.LOG[:1]), ("running 3m", "yellow"))
+        self.assertEqual(row({"last exit code": "1"}, []), ("restarting", "yellow"))
+        self.assertEqual(row({"pid": "9"}, self.LOG, url=None), ("not wanted", "yellow"))
+        self.assertIn("callum-rhapsodistic-marion.ngrok-free.dev", service.tunnel_row(self.URL, {"pid": "9"}, self.LOG, "")["detail"])
 
 
 class StatusTest(unittest.TestCase):

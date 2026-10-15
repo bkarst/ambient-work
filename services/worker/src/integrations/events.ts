@@ -5,7 +5,8 @@
 // each once handled.
 import { org, pmsConnection, pmsContainer, pmsEvent, workItem, type Db, type PmsEventOrigin, type PmsTool, type Tx } from "@ambiently/db";
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
-import { metrics } from "../metrics";
+import { metrics, noteMissed } from "../metrics";
+import { lockTakenFields } from "./push-locks";
 import { redactDeep } from "../redact";
 import { storable } from "../storable";
 import type { NormalizedEvent } from "./adapter";
@@ -16,6 +17,8 @@ export type { DroppedToolEvent } from "./deps";
 export const MAX_ATTEMPTS = 5;
 /** Titles are cut here before storage (spec: proposal). */
 export const TITLE_LIMIT = 500;
+/** How far apart a webhook's time and a poll's time for the same change may be. */
+const SAME_CHANGE_MS = 2000;
 
 /**
  * Text from a tool is treated like text from a harness: masked by the shared redaction rules, then
@@ -133,7 +136,25 @@ export async function applyEvent(tx: Tx, c: ConnectionRow, e: NormalizedEvent, o
     await tx.update(workItem).set({ deletedAt: now, lastCheckedAt: now }).where(and(eq(workItem.containerId, k.id), eq(workItem.externalId, e.externalId)));
     return;
   }
-  const [existing] = await tx.select({ id: workItem.id, updatedAt: workItem.externalUpdatedAt }).from(workItem).where(and(eq(workItem.containerId, k.id), eq(workItem.externalId, e.item.externalId)));
+  const [existing] = await tx
+    .select({ id: workItem.id, updatedAt: workItem.externalUpdatedAt, createdForTaskId: workItem.createdForTaskId, lastWrite: workItem.lastWrite, lockedFields: workItem.lockedFields })
+    .from(workItem)
+    .where(and(eq(workItem.containerId, k.id), eq(workItem.externalId, e.item.externalId)));
+  // A delivery older than the copy changes nothing and locks nothing: deliveries can arrive out of
+  // order, and an item push mode created is reported as created (in To Do) after Ambiently recorded
+  // it moved to its status, which would otherwise read as a person moving it back.
+  if (origin === "webhook" && existing?.updatedAt && e.item.updatedAt && e.item.updatedAt < existing.updatedAt) {
+    metrics.pmsEvents.inc(1, { tool: c.tool, outcome: "stale" });
+    return;
+  }
+  // On an item push mode created, a field changed to something Ambiently neither wrote nor would write is a person's now.
+  if (existing?.createdForTaskId) {
+    const carried = (f: "title" | "status") => !e.present || e.present.includes(f);
+    await lockTakenFields(tx, existing, c.tool, k.pushSettings, {
+      ...(carried("title") ? { title: e.item.title } : {}),
+      ...(carried("status") ? { statusLabel: e.item.statusLabel, statusCategory: e.item.statusCategory } : {}),
+    });
+  }
   if (e.present) {
     // A delivery that carried only some fields (a monday.com rename, one column) cannot make a copy,
     // and must not overwrite the fields it did not carry.
@@ -149,10 +170,17 @@ export async function applyEvent(tx: Tx, c: ConnectionRow, e: NormalizedEvent, o
     return;
   }
   // A polled change the copy already has came through a webhook; one it lacks is a change the webhook missed.
+  // One within two seconds of the copy is applied but not counted as missed: monday.com reports an item's
+  // update time in whole seconds and a webhook's trigger time in milliseconds, so the change a webhook
+  // brought can look a moment newer when polled. Applying it again is harmless; dropping a real one is not.
   if (origin === "poll") {
     const known = existing && (!e.item.updatedAt || (existing.updatedAt && existing.updatedAt >= e.item.updatedAt));
-    if (!known && c.state === "connected") metrics.pmsEvents.inc(1, { tool: c.tool, outcome: "missed_by_webhook" });
     if (known) return;
+    const sameChange = existing?.updatedAt && e.item.updatedAt && e.item.updatedAt.getTime() - existing.updatedAt.getTime() <= SAME_CHANGE_MS;
+    if (!sameChange && c.state === "connected") {
+      metrics.pmsEvents.inc(1, { tool: c.tool, outcome: "missed_by_webhook" });
+      noteMissed(c.tool, now);
+    }
   }
   await upsertWorkItem(tx, c, k.id, e.item, now);
 }
@@ -164,6 +192,8 @@ export async function upsertWorkItem(
   containerId: string,
   item: { externalId: string; reference: string; url: string; title: string; statusCategory: typeof workItem.$inferInsert.statusCategory; statusLabel: string | null; assignees: string[]; updatedAt: Date | null; deleted?: boolean },
   now: Date,
+  /** The id a new row takes: push mode names it in the link it writes with the create. */
+  id?: string,
 ): Promise<string> {
   const values = {
     reference: item.reference, url: item.url, title: item.title.slice(0, TITLE_LIMIT), statusCategory: item.statusCategory, statusLabel: item.statusLabel,
@@ -171,7 +201,7 @@ export async function upsertWorkItem(
   };
   const [row] = await tx
     .insert(workItem)
-    .values({ orgId: c.orgId, connectionId: c.id, containerId, externalId: item.externalId, ...values })
+    .values({ ...(id ? { id } : {}), orgId: c.orgId, connectionId: c.id, containerId, externalId: item.externalId, ...values })
     .onConflictDoUpdate({ target: [workItem.connectionId, workItem.externalId], set: values })
     .returning({ id: workItem.id });
   return row.id;

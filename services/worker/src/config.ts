@@ -1,6 +1,7 @@
 // The worker's settings, read from the environment once at start. Nothing else in the worker
 // reads process.env. Names are prefixed AMBIENT_ because LiteLLM loads the same .env file and
 // takes bare names such as DATABASE_URL or AWS_* for itself.
+import type { OAuthApps } from "./integrations/oauth";
 import { z } from "zod";
 
 const optional = z.string().trim().optional().transform((v) => v || undefined);
@@ -23,7 +24,12 @@ const schema = z.object({
   AMBIENT_SYSTEM_KEY: optional,
   AMBIENT_SUMMARIZER_MODEL: optional,
   AMBIENT_DASHBOARD_URL: optional,
+  AMBIENT_WEBHOOK_URL: optional,
   AMBIENT_PMS_FAKE: optional,
+  AMBIENT_JIRA_CLIENT_ID: optional,
+  AMBIENT_JIRA_CLIENT_SECRET: optional,
+  AMBIENT_MONDAY_CLIENT_ID: optional,
+  AMBIENT_MONDAY_CLIENT_SECRET: optional,
   // An empty value is meaningful here (send no reasoning setting), so it is not folded into "unset".
   AMBIENT_SUMMARIZER_REASONING_EFFORT: z.string().trim().optional(),
 });
@@ -70,8 +76,12 @@ export interface Config {
   priceMapUrl: string | null;
   /** Where the dashboard is reached from outside: the links written into Jira, monday.com and GitHub point into it. */
   dashboardUrl: string;
+  /** Where the tools deliver webhooks, when not at the dashboard's own address (a tunnel in development). */
+  webhookUrl: string | null;
   /** Development only: every connected tool is an in-process fake (integrations/fake.ts), so the dashboard can be tried against one. */
   pmsFake: boolean;
+  /** Ambiently's OAuth apps for Jira and monday.com: the worker refreshes connections' tokens with them. */
+  oauth: OAuthApps;
 }
 
 export const DEFAULT_STREAM = "ambient:calls";
@@ -101,6 +111,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         : null,
     priceMapUrl: e.AMBIENT_PROXY_URL ? `${e.AMBIENT_PROXY_URL.replace(/\/+$/, "")}/public/litellm_model_cost_map` : null,
     dashboardUrl: (e.AMBIENT_DASHBOARD_URL ?? "http://localhost:4100").replace(/\/+$/, ""),
+    webhookUrl: e.AMBIENT_WEBHOOK_URL ? e.AMBIENT_WEBHOOK_URL.replace(/\/+$/, "") : null,
     pmsFake: e.AMBIENT_PMS_FAKE === "1",
+    oauth: {
+      jira: e.AMBIENT_JIRA_CLIENT_ID && e.AMBIENT_JIRA_CLIENT_SECRET ? { clientId: e.AMBIENT_JIRA_CLIENT_ID, clientSecret: e.AMBIENT_JIRA_CLIENT_SECRET } : null,
+      monday: e.AMBIENT_MONDAY_CLIENT_ID && e.AMBIENT_MONDAY_CLIENT_SECRET ? { clientId: e.AMBIENT_MONDAY_CLIENT_ID, clientSecret: e.AMBIENT_MONDAY_CLIENT_SECRET } : null,
+    },
   };
 }

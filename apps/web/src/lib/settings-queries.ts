@@ -57,7 +57,7 @@ export async function teamSettings(v: Viewer, prefix: string) {
   // Each repository's ties to Jira projects, monday.com boards and GitHub repositories (spec/pms-integration.md § Tying a repository).
   const ties = repos.length
     ? await db
-        .select({ id: projectContainer.id, repo: projectContainer.repo, containerId: projectContainer.containerId, source: projectContainer.source, state: projectContainer.state, pushTarget: projectContainer.pushTarget, name: pmsContainer.name, key: pmsContainer.key, tool: pmsConnection.tool })
+        .select({ id: projectContainer.id, repo: projectContainer.repo, containerId: projectContainer.containerId, source: projectContainer.source, state: projectContainer.state, pushTarget: projectContainer.pushTarget, mode: pmsContainer.mode, name: pmsContainer.name, key: pmsContainer.key, tool: pmsConnection.tool })
         .from(projectContainer)
         .innerJoin(pmsContainer, eq(pmsContainer.id, projectContainer.containerId))
         .innerJoin(pmsConnection, eq(pmsConnection.id, pmsContainer.connectionId))

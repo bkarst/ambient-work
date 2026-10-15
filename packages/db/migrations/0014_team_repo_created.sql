@@ -1,0 +1,1 @@
+ALTER TABLE "team_repo" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;

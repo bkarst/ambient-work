@@ -7,9 +7,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { metrics } from "../metrics";
 import { isDefaultBranch } from "../status";
 import { notifyTask } from "../tasks";
+import { LINK_DEBOUNCE_MS } from "./adapter";
 
-/** The link in the tool is refreshed no more often than this per work item. */
-export const LINK_DEBOUNCE_MS = 3 * 60 * 1000;
+export { LINK_DEBOUNCE_MS };
 
 export type AssociationRow = typeof taskWorkItem.$inferSelect;
 
@@ -37,6 +37,17 @@ export async function scheduleLinkWrite(tx: Tx, workItemId: string, at: Date): P
     .update(workItem)
     .set({ linkDueAt: sql`least(${workItem.linkDueAt}, ${new Date(at.getTime() + LINK_DEBOUNCE_MS).toISOString()}::timestamptz)` })
     .where(eq(workItem.id, workItemId));
+}
+
+/**
+ * New work on a task changes the totals of every work item it is linked to, so their links are due
+ * a refresh, on the same debounce. Called where usage changes a task's totals, beside `rollupTask`
+ * and never inside it, so the tool hears about a busy task once every few minutes, not per call.
+ */
+export async function scheduleTaskLinks(tx: Tx, taskId: string, at: Date): Promise<void> {
+  await tx.execute(sql`
+    update ${workItem} set link_due_at = least(${workItem.linkDueAt}, ${new Date(at.getTime() + LINK_DEBOUNCE_MS).toISOString()}::timestamptz)
+    where ${workItem.id} in (select ${taskWorkItem.workItemId} from ${taskWorkItem} where ${taskWorkItem.taskId} = ${taskId} and ${taskWorkItem.state} = 'linked')`);
 }
 
 async function activity(tx: Tx, t: { id: string; orgId: string; teamId: string }, kind: "link" | "unlink", from: string | null, to: string | null, source: "rule" | "user", actorId: string | null, at: Date) {

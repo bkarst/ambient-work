@@ -3,7 +3,7 @@
 // backfill after connecting, and disconnecting.
 import { org, pmsConnection, pmsContainer, task, taskEvent, taskWorkItem, workItem, type Db, type PmsTool, type Tx } from "@ambiently/db";
 import { and, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { metrics } from "../metrics";
+import { metrics, reportBudget } from "../metrics";
 import { ToolError, type Adapter } from "./adapter";
 import { enqueueEvents } from "./events";
 import type { IntegrationDeps } from "./deps";
@@ -66,6 +66,27 @@ export async function callTool<T>(db: Tx, c: ConnectionRow, op: () => Promise<T>
   }
 }
 
+/**
+ * Extends the life of the webhooks Ambiently's apps registered (Jira's expire 30 days after they were
+ * made or last refreshed). Run daily by the worker; a tool without expiring webhooks is skipped.
+ */
+export async function refreshToolWebhooks(db: Db, deps: IntegrationDeps): Promise<number> {
+  let refreshed = 0;
+  for (const c of await liveConnections(db)) {
+    const containers = (await db.select().from(pmsContainer).where(eq(pmsContainer.connectionId, c.id))).filter((k) => k.webhookIds.length);
+    if (!containers.length) continue;
+    try {
+      const adapter = await adapterFor(db, c, deps);
+      if (!adapter.refreshWebhooks) continue;
+      await callTool(db, c, () => adapter.refreshWebhooks!(containerRefs(containers)));
+      refreshed++;
+    } catch (err) {
+      console.error(`[integrations] refreshing ${c.tool} ${c.name}'s webhooks:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return refreshed;
+}
+
 /** After connecting (or reconnecting), recent tasks get their links: the association step looks at the last 30 days. */
 export async function scheduleBackfill(db: Tx, orgId: string, now = new Date(), days = BACKFILL_DAYS): Promise<number> {
   const rows = await db
@@ -97,7 +118,7 @@ export async function pollConnections(db: Db, deps: IntegrationDeps, now = new D
         await tx.update(pmsConnection).set({ pollCursor: cursor }).where(eq(pmsConnection.id, c.id));
         return n;
       });
-      metrics.pmsBudget.set(adapter.budget().remaining ?? -1, { tool: c.tool });
+      reportBudget(c.tool, adapter.budget());
     } catch (err) {
       console.error(`[integrations] polling ${c.tool} ${c.name}:`, err instanceof Error ? err.message : err);
     }
@@ -130,13 +151,13 @@ export async function disconnect(db: Db, deps: IntegrationDeps, o: { connectionI
   }
   if (adapter) {
     const a = adapter;
-    await a.removeWebhooks(containers.map((k) => ({ externalId: k.externalId, key: k.key, name: k.name }))).catch(() => undefined);
+    await a.removeWebhooks(containerRefs(containers)).catch(() => undefined);
     if (o.removeWritten) {
       const written = await db.select().from(workItem).where(and(eq(workItem.connectionId, c.id), isNotNull(workItem.lastWrite)));
       for (const w of written) {
         const k = containers.find((x) => x.id === w.containerId);
         try {
-          await a.clearLink({ externalId: w.externalId, containerExternalId: k?.externalId ?? "", linkField: k?.linkField });
+          await a.clearLink({ externalId: w.externalId, containerExternalId: k?.externalId ?? "", linkField: k?.linkField, ambientlyId: w.id });
           result.linksRemoved++;
         } catch {
           result.linksFailed++;
@@ -162,7 +183,7 @@ export async function disconnect(db: Db, deps: IntegrationDeps, o: { connectionI
 
 /** A connection's containers as the adapter wants them. */
 export function containerRefs(rows: ContainerRow[]) {
-  return rows.map((k) => ({ externalId: k.externalId, key: k.key, name: k.name, statusField: k.statusField, assigneeField: k.assigneeField, linkField: k.linkField }));
+  return rows.map((k) => ({ externalId: k.externalId, key: k.key, name: k.name, statusField: k.statusField, assigneeField: k.assigneeField, linkField: k.linkField, webhookIds: k.webhookIds }));
 }
 
 export type { PmsTool };

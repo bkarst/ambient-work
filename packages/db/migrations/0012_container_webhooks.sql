@@ -1,0 +1,1 @@
+ALTER TABLE "pms_container" ADD COLUMN "webhook_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;

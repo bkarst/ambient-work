@@ -10,7 +10,7 @@ import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { integrationDeps } from "./integrations";
 import { explain, visibleTasks } from "./queries";
-import { AccessError, isTeamAdmin, type Viewer } from "./viewer";
+import { AccessError, canEditIn, isTeamAdmin, type Viewer } from "./viewer";
 
 export type WorkItemPage = NonNullable<Awaited<ReturnType<typeof getWorkItem>>>;
 
@@ -61,6 +61,8 @@ export async function getWorkItem(v: Viewer, id: string) {
     container: row.containerKey ? `${row.container} (${row.containerKey})` : row.container,
     createdForTaskId: i.createdForTaskId,
     lockedFields: i.lockedFields,
+    /** Whoever may edit one of its tasks may give a taken-over field back to Ambiently. */
+    canUnlock: linked.some((l) => canSee.has(l.task.id) && canEditIn(v, l.task.teamId)),
     lastWrittenAt: i.lastWrittenAt?.toISOString() ?? null,
     totals,
     hidden: linked.length - canSee.size,

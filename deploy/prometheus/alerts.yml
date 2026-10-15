@@ -80,3 +80,55 @@ groups:
         annotations:
           summary: The kill switch has been on for over an hour
           description: Calls are recorded with their cost only. Work done meanwhile never becomes tasks.
+
+  # Jira and monday.com (spec/pms-integration.md § Operations). A failing tool never touches model
+  # traffic or the board's own data: links and work item copies stop staying current, nothing more.
+  # Push mode and the nightly drift check emit the last two series once they exist.
+  - name: ambient-integrations
+    rules:
+      - alert: AmbientPmsCredentialFailing
+        expr: sum by (tool) (ambient_pms_connections{state="credential_failed"}) > 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: A {{ $labels.tool }} connection's credential is failing
+          description: The tool refuses the credential, so nothing is read from it or written to it. An org admin connects a working one in Settings → Integrations, and polling catches up.
+      - alert: AmbientPmsWebhooksSilent
+        expr: sum by (tool) (increase(ambient_pms_events_total{outcome="missed_by_webhook"}[30m])) > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: Polling keeps finding {{ $labels.tool }} changes that no webhook delivered
+          description: The tool's webhooks have stopped arriving or were removed. Polling still catches each change, later, and from the tool's budget.
+      - alert: AmbientPmsEventsWaiting
+        expr: ambient_pms_oldest_event_seconds > 900
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: A tool event has waited {{ $value | humanizeDuration }} to be handled
+      - alert: AmbientPmsEventsSetAside
+        expr: sum by (tool) (increase(ambient_pms_events_total{outcome="set_aside"}[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.tool }} events were set aside after failing five times"
+          description: Each left a note without its content on the stream's :dead list. pnpm service retry cannot give a tool event back; the nightly check rereads the work items they were about.
+      - alert: AmbientPmsBudgetLow
+        expr: ambient_pms_budget_remaining / ambient_pms_budget_limit < 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Less than a fifth of {{ $labels.tool }}'s budget is left
+          description: On monday.com this is the day's calls, which reset at midnight UTC. Once they are spent, link writes and reads wait for the next day; webhooks still arrive.
+      - alert: AmbientPmsCreatesRefused
+        expr: sum by (tool) (increase(ambient_pms_item_writes_total{kind="create",outcome="refused"}[15m])) > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.tool }} has refused push mode's creates for an hour"
+          description: A required field or a permission changed in the tool. The container's settings in Settings → Integrations list the refusals.
+      - alert: AmbientPmsDrift
+        expr: sum by (tool) (increase(ambient_pms_drift_total[1d])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: The nightly check repaired {{ $labels.tool }} links or copies
+          description: A write was lost, or someone changed Ambiently's link by hand. ambient_pms_drift_total says which kind.

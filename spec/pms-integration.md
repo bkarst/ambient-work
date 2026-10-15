@@ -1,6 +1,6 @@
 # Project management integration: Jira and monday.com
 
-Oct 14, 2026 · research notes, nothing built
+Oct 15, 2026 · pull mode built for both tools; people connect through Ambiently's OAuth apps (decided Oct 15)
 
 Ambiently will link its tasks to the work items teams already track in Jira and monday.com. This document sets out the rule that keeps the two kinds of task apart and the one integration shape both tools fit into. For each tool it then answers the same questions: what can be created and edited, what Ambiently would write there, and how to connect. Each connected Jira project or monday.com board runs in one of two modes. Pull mode is the default: Ambiently links its tasks to the work items people already track and writes back only a link. In push mode it also creates and updates work items for its tasks (decided Oct 14, 2026; see Modes: pull and push). People are not linked to their Jira or monday.com accounts. Ambiently already knows whose every token task is, so neither tool is asked who spent what, and both connect on the customer's own credentials with nothing hosted by Ambiently (decided Oct 14, 2026; see People are not linked). Each repository can be tied to the Jira projects or monday.com boards its work is tracked in, which narrows what its tasks can be linked to. People signed in to Ambiently's dashboard can correct any link the automatic step made, and their corrections stick. The document ends with how it is run and operated, the accounts needed to develop it (for GitHub's integration too), how it is verified and tested, and the decisions still open.
 
@@ -56,7 +56,7 @@ GitHub Issues is a third adapter of the same shape; it, and how token tasks link
 | Status | One status field per workflow, with a status category: To Do, In Progress, Done | Status columns with free labels per board; each label is or is not `is_done` |
 | Assignee | One `assignee` field | Any number of people columns, each holding several people or teams |
 | API | REST v3, Atlassian Document Format for rich text | GraphQL, versioned by quarter (`API-Version` header) |
-| Org credential | The customer's own service account, OAuth 2.0 client credentials | The customer's own service user (in the schema, undocumented) or a dedicated member's personal token |
+| Org credential | Ambiently's OAuth 2.0 (3LO) app, authorized by a Jira admin (decided Oct 15, 2026) | Ambiently's OAuth 2.1 app, authorized by an account admin (decided Oct 15, 2026) |
 | Link back to Ambiently | Remote link, updated in place by `globalId` | A link column on the board |
 | Hidden app data on an item | Issue properties | None |
 | Changes | One webhook per site, filtered by JQL | One webhook per board per event |
@@ -73,7 +73,7 @@ GitHub Issues is a third adapter of the same shape; it, and how token tasks link
 
 ### People are not linked (decided Oct 14, 2026)
 
-Ambiently already knows the person behind every token task, from the provider account, key or hook token each call carries (spec: Task ownership and attribution). Token spend per person is tracked without Jira or monday.com, so neither tool's accounts are linked to Ambiently's people. Linking would only have fed one suggestion, that the token task's owner is a work item's assignee. It would have cost a sign-in for every person, a hosted service holding Ambiently's own Atlassian and monday.com apps (both tools require an app's client secret to sign anyone in), and Atlassian's weekly reporting of every stored account ID. Assignees are kept only as names on the reference copy.
+Ambiently already knows the person behind every token task, from the provider account, key or hook token each call carries (spec: Task ownership and attribution). Token spend per person is tracked without Jira or monday.com, so neither tool's accounts are linked to Ambiently's people. Linking would only have fed one suggestion, that the token task's owner is a work item's assignee. It would have cost a sign-in for every person and Atlassian's weekly reporting of every stored account ID. Ambiently's OAuth apps (decided Oct 15, 2026) sign in one admin per connection, for the connection; they do not change this. Assignees are kept only as names on the reference copy.
 
 What the research found, in case this is revisited:
 
@@ -118,12 +118,22 @@ Everything a person can do to an issue is in REST API v3, and every write is che
 | Credential | Acts as | Fits | Limits |
 | --- | --- | --- | --- |
 | Personal API token, Basic auth | The person who made it | Trying the API by hand | Ties the integration to one person's account. Atlassian's security requirements say apps that collect API tokens do not comply. Not subject to the points-based rate limits |
-| Service account, OAuth 2.0 client credentials | An account the Atlassian admin creates, not a person | The org connection: reading issues, writing remote links | Token from `https://auth.atlassian.com/oauth/token`, valid 60 minutes, requested again when it expires. Calls go to `https://api.atlassian.com/ex/jira/{cloudId}/…`. Needs Atlassian's centralized user management. Scopes chosen per credential |
-| OAuth 2.0 (3LO) app | The person who consented | Nothing, now that people are not linked | Needs an app registered with Atlassian, and its client secret for every token |
+| Service account, OAuth 2.0 client credentials | An account the Atlassian admin creates, not a person | The test harness and captures, which have no one to click through a consent screen | Token from `https://auth.atlassian.com/oauth/token`, valid 60 minutes, requested again when it expires. Calls go to `https://api.atlassian.com/ex/jira/{cloudId}/…`. Needs Atlassian's centralized user management. Scopes chosen per credential. Cannot register dynamic webhooks (stage 1) |
+| OAuth 2.0 (3LO) app | The person who consented | The org connection: an admin clicks "Connect Jira" and consents | Needs an app registered with Atlassian, and its client secret for every token and refresh |
 | Forge app | The app, or the person | Panels inside Jira | Runs on Atlassian's platform, so it would have to call back into each customer's own Ambiently deployment |
 | Connect app | | Nothing new | Atlassian stopped new Connect listings on Sept 17, 2025 and ends support on Jan 31, 2027 |
 
-Recommendation: the customer's own service account, which an Atlassian admin creates in Atlassian Administration without registering any app.
+**Decided Oct 15, 2026: people connect through Ambiently's own OAuth 2.0 (3LO) app.** An org admin clicks "Connect Jira" in Settings → Integrations, consents on Atlassian's page, and picks the site there. Nothing is pasted. As built:
+
+- **Authorization.** `https://auth.atlassian.com/authorize` with `audience=api.atlassian.com`, `prompt=consent`, a `state` tied to the admin's browser (an HttpOnly cookie, ten minutes), and the scopes `read:jira-work write:jira-work read:jira-user manage:jira-webhook manage:jira-configuration offline_access`. `manage:jira-configuration` (added Oct 15, 2026) is for creating a Jira project for a new repository, which also needs the person authorizing to hold Jira's Administer Jira permission. The callback is `{dashboard}/api/v1/integrations/oauth/jira/callback`, registered on the app. The code is exchanged with the app's client secret.
+- **Site.** The admin picks the site on Atlassian's page, and nothing is typed in Ambiently. `accessible-resources` lists the sites the authorization reaches: with one, it is connected; with several, the connection waits in `choosing_site`, syncing nothing, until the admin picks one from the list the page shows. One connection holds one site.
+- **Tokens.** The access token lasts an hour; the refresh token rotates on every use, and the one spent stops working (`403 invalid_grant`). It expires after 90 days unused; Atlassian allows a 10-minute reuse leeway. A connection's tokens are sealed as its credential and refreshed only under a lock on its row, by whichever process (worker or dashboard) needs a token, so two never spend the same refresh token (`integrations/oauth.ts`). A refused refresh puts the connection in `credential_failed`, and the admin clicks "Reconnect", which must reach the same site.
+- **Who it acts as.** The admin who consented: remote links appear as written by them, and if they lose access the connection fails until someone reconnects. People are still not linked (People are not linked): the authorization identifies the connection, not the people whose tasks are linked. A delivery's actor no longer tells Ambiently's writes from that admin's own edits (a service account's carried `accountType: "app"`, stage 1), so push mode's locks compare each changed field with what Ambiently last wrote instead (phase 9).
+- **Where the client secret lives.** In the deployment's `.env` (`AMBIENT_JIRA_CLIENT_ID`, `AMBIENT_JIRA_CLIENT_SECRET`), read by the dashboard for the exchange and by the worker for refreshes. A deployment a customer runs themselves cannot hold Ambiently's secret; there the exchange and refresh move to the hosted relay (`spec/github-integration.md`), an open decision below.
+- **The app is private until shared.** Only its owner can authorize a private app; customers need it shared ("Enable sharing" under Distribution), and they see Atlassian's warning that it has not been reviewed.
+- **Rate limits.** OAuth 2.0 apps fall under the points-based limits enforced from March 2, 2026.
+
+The service account path stays in the adapter for the live tests and captures only; the dashboard offers no way to paste a credential.
 
 **Getting changes back from Jira**
 
@@ -133,7 +143,7 @@ Recommendation: the customer's own service account, which an Atlassian admin cre
 - **Events:** `jira:issue_created`, `jira:issue_updated`, `jira:issue_deleted`, filtered to the connected projects.
 - **Polling as a backstop.** `POST /rest/api/3/search/jql` with `updated >= -15m` on the connected projects, plus a nightly repair pass.
 
-Ambiently uses an admin webhook: a dynamic one needs an OAuth app, which Ambiently does not have for Jira.
+Ambiently registers a dynamic webhook as its app when the admin picks projects: one per site, `jira:issue_created`, `jira:issue_updated` and `jira:issue_deleted`, filtered by `project in (…)` over the connected projects, re-registered when a project is added, deleted on disconnect, and refreshed daily (`refreshToolWebhooks`). Its deliveries carry a JWT in `Authorization`, verified as HS256 with the app's client secret, with any `exp` honored. Jira's documentation names neither the algorithm nor the claims, and says the registered URL "must use the same base URL as the app" without defining an OAuth app's base URL; both are checked on the first real connection (Verification strategy). Where Jira refuses the webhook, the connection page offers the URL and a secret for an admin webhook instead, and polling covers the gap either way.
 
 **Rate limits.** Jira Cloud runs three limits at once (enforced from March 2, 2026 for Forge, Connect and OAuth 2.0 apps; API-token traffic stays under the burst limits only; the docs do not say which side service-account traffic falls on):
 
@@ -182,15 +192,22 @@ There is no hidden per-item storage like Jira's issue properties; Ambiently keep
 
 | Credential | Acts as | Fits | Limits |
 | --- | --- | --- | --- |
-| Personal API token | The person who made it | Trying the API by hand; the fallback org credential, from a dedicated member made for the integration | "Unique to each user", no expiry stated, sees what that user sees. Regenerating it invalidates the old one at once. Has all scopes |
-| Service user | A non-person user (`kind` `SERVICE_USER`) | The org connection, the counterpart of Jira's service account | In the `2026-10` schema (`create_service_user`, `service_users`, `regenerate_service_user_token`, `revoke_service_user_tokens`), but not in the documentation we found. Whether it takes a seat and how it is given access to private boards is untested |
+| Personal API token | The person who made it | Trying the API by hand; the live tests and captures | "Unique to each user", no expiry stated, sees what that user sees. Regenerating it invalidates the old one at once. Has all scopes |
+| Service user | A non-person user (`kind` `SERVICE_USER`) | Nothing yet | In the `2026-10` schema (`create_service_user`, `service_users`, `regenerate_service_user_token`, `revoke_service_user_tokens`), but not in the documentation we found. Its token cannot be given scopes (stage 1) |
+| OAuth app | The person who authorized it | The org connection: an admin clicks "Connect monday.com" and authorizes | Needs an app registered in monday.com's Developer Center, its client secret for every token and refresh, and PKCE |
 
-Recommendation, the same shape as Jira: the customer's own service user if it holds up in testing, otherwise a dedicated member's personal token. Webhooks stay unsigned (below), because only a monday.com app's integration token signs them, and Ambiently uses no monday.com app.
+**Decided Oct 15, 2026: people connect through Ambiently's own monday.com app, on OAuth 2.1.** monday.com replaced its legacy flow, whose tokens never expired, with OAuth 2.1 (legacy tokens stopped working on Oct 1, 2026, by monday.com's developer forum). As built:
+
+- **Authorization.** `https://auth.monday.com/oauth2/authorize` with a `state` tied to the admin's browser, a PKCE challenge (`code_challenge_method=S256`, required), and `force_install_if_needed=true`, so an account without the app is sent to install it first. No `scope` is sent: monday.com grants the scopes configured on the app (`me:read`, `account:read`, `boards:read`, `boards:write`, `webhooks:write`). The callback is `{dashboard}/api/v1/integrations/oauth/monday/callback`.
+- **Tokens.** `POST https://auth.monday.com/oauth_ms/oauth/token` (JSON) exchanges the code with the client secret and the PKCE verifier. The access token is a JWT whose `exp` says when it runs out; each refresh returns a new refresh token. They are kept and refreshed exactly as Jira's, under the connection's row lock. The client secret is in `.env` (`AMBIENT_MONDAY_CLIENT_ID`, `AMBIENT_MONDAY_CLIENT_SECRET`), with the same open decision for deployments customers run.
+- **Who it acts as.** The admin who authorized; webhook deliveries name that person as the actor for Ambiently's own writes, which push mode's locks have to account for (stage 1).
+
+The personal token path stays in the adapter for the live tests and captures only.
 
 **Getting changes back from monday.com**
 
 - **Registration.** `create_webhook` takes one board and one event, so a connected board needs a handful: `change_name`, `change_column_value` (or `change_specific_column_value` with `{"columnId": …}` for the status and people columns), `item_deleted`, `item_archived`. On creation monday.com posts a `challenge` that the endpoint must echo back. No expiry is documented.
-- **Verification.** Deliveries carry a JWT, signed with the app's signing secret, only when the webhook was created with an app's integration token. A webhook created with a personal or service token is unsigned, so the receiving URL has to carry a secret of its own.
+- **Verification.** Deliveries carry a JWT, signed with the app's signing secret, when the webhook was created with an app's token. Ambiently also puts a secret of its own in the receiving URL and checks that, which holds whichever token made the webhook.
 - **Delivery.** Retried "once a minute for 30 minutes".
 - **Polling as a backstop.** A slow `items_page` pass over the connected boards (sorted by a last-updated column where the board has one), at an interval that fits the daily call cap.
 
@@ -202,6 +219,8 @@ Recommendation, the same shape as Jira: the customer's own service user if it ho
 - Errors carry `retry_in_seconds`; minute limits add `Retry-After`. `RateLimit-Policy` and `RateLimit` headers report what is left.
 
 1,000 calls a day is the tightest constraint in either tool. On a Standard account Ambiently has to run on webhooks, read items in batches of up to 100, and refresh a link no more than every several minutes per item. The same habits are applied to Jira so the two adapters behave alike.
+
+How the adapter spends them, as built (Oct 15, 2026). It counts its own calls, since no header reports the daily figure, against the cap of the account's tier. Polling reads every connected board in one call and is spaced so a day of polls uses a tenth of the cap: about every 15 minutes on a 1,000-call account, every minute and a half on Pro. A refresh of one item's link waits an hour since its last write on a 1,000-call account, proportionally less on larger tiers, never less than the debounce; a first write and a clear are not held back (proposal). A board's open items, listed for title candidates, are reused for as long as the poll spacing. The association step asks the tool only about references it has not already decided for the task; a work item whose reference copy webhooks or polling refreshed within the last day counts as confirmed (proposal), and a reference the tool said is no item is not asked about again for an hour. Title candidates are weighed once per summary. On the busy day of the budget check (Testing strategy) that comes to about 410 calls: 96 polls, about 35 confirmations, about 37 listings of open items, about 240 link writes and one read of the tier.
 
 **API versions.** A new version arrives every quarter; `2026-10` became current on Oct 1, 2026, `2026-07` is in maintenance and `2027-01` is the release candidate. A version stays stable for at least six months and deprecations are announced six months ahead. The adapter pins a version in `API-Version` and moves forward deliberately, the way the harness adapters track releases.
 
@@ -224,8 +243,37 @@ Ambiently's project is the repository, named by its git remote (`acme/payments-a
 2. **Proposed by name.** When a site or account is connected, and when a new repository gets its board, Ambiently proposes containers whose key or name matches the repository's (`payments-api` against Jira's `PAY` "Payments", or a board called "Payments API"). A team admin accepts with one click. A name match is never applied on its own.
 3. **Picked in passing.** When someone links a work item by hand to a token task from a repository not tied to that item's container, the dashboard offers to tie them: applied at once for a team admin, a proposal otherwise.
 4. **Set by hand.** In Settings, each repository on a team's page lists its tied containers, and a team admin of that team or an org admin ties and unties them. Org admins can tie in bulk while connecting a site.
+5. **Created with it.** With the setting under Projects and boards for each repository on, Ambiently makes a project or board for a repository and ties the two (source `created`).
 
 Ties are changed through `lib/settings-mutations.ts`, scoped to who may administer the repository's team, with a case in `apps/web/test` like every settings mutation. A tie holds a whole container. Narrower scopes, such as a Jira component or label or a monday.com group, can come later if a container proves too broad.
+
+## Projects and boards for each repository
+
+Decided Oct 15, 2026. Ambiently gives every repository a board of its own with no one setting it up. With this setting on, a Jira or monday.com connection does the same in the tool: each repository gets a team-managed Kanban project on Jira, or a board on monday.com, that Ambiently makes, in push mode, tied to the repository as its push target. A team that turns it on finds its agents' work in its tool without configuring a project. Built in `services/worker/src/integrations/created.ts` and each adapter's `ensureContainerFor`.
+
+**The setting.** Per connection, in Settings → Integrations ("A project for each repository", "A board for each repository"), for org admins. Turning it on asks the admin to confirm that new projects start in push mode, which writes task titles and descriptions (summaries, never prompts) where everyone who can see the project can read them. It first asks the tool whether this connection can create them, and refuses with the tool's reason if not. It covers each repository mapped to a board (`team_repo`) after it was turned on. Repositories mapped before are left alone until an admin presses "Also create one for the N repositories that have none", which extends it to all of them. Turning it off stops new ones; what was made stays.
+
+**Which repositories.** Every repository qualifies, except one already tied to a container of the connection (in any state, whatever made the tie) and one Ambiently made a container for before. An admin who untied or removed a created project decided, and it is not made again. The worker sweeps every minute, at most three repositories per connection each time, so a backfill over many repositories does not spend the tool's budget at once. Under the org's kill switch it does nothing. Each repository is handled under an advisory lock, so two workers never make two.
+
+**Found before made.** What Ambiently makes carries `Ambiently: <owner>/<repo>` in its description. Before creating, the adapter looks for a project or board that carries it, and ties that one instead (`integration.container.found` in the activity log, where a new one is `integration.container.created`). Reconnecting, or a lost row, never makes a second project for a repository.
+
+**On Jira.**
+
+- `POST /rest/api/3/project` with `projectTypeKey: software` and the template `com.pyxis.greenhopper.jira:gh-simplified-agility-kanban`, which makes a team-managed (`style: next-gen`) Kanban project with a Task issue type. Its lead is the person who authorized the connection (`/myself`).
+- The name is the repository's own name (`payments-api`), or `payments-api (Ambiently)` when the site already has a project by that name.
+- The key is letters only, 2 to 10 long (`keys.ts`): the initials of the name's words (`CA` for `checkout-api`), then its first three to five letters, then variations on them. It is never a key the site has, a board prefix in Ambiently, or the key of a connected Jira project, since one key naming two tasks is the collision under Disconnecting, and the key collision. When Jira refuses a key someone took meanwhile, the next is tried. The other direction holds too: a new repository's board prefix (`freePrefix` in `segmentation.ts`) never takes a connected Jira project's key.
+- Creating a project needs Jira's *Administer Jira* global permission for the person who authorized the connection, and the app's `manage:jira-configuration` scope. Both are checked when the setting is turned on: `/mypermissions?permissions=ADMINISTER`, and the scopes `accessible-resources` reports for the site. A connection authorized before that scope was requested has to be reconnected.
+- Push settings are the project's Task issue type. A project that requires a field Ambiently cannot fill is tied in pull mode instead.
+
+**On monday.com.**
+
+- `create_board(board_kind: public)` with the marker in its description. A new board has only a Name column and one group ("topics"), so Ambiently adds a Status column (the default labels Working on it, Done and Stuck, with done read from `done_colors`), a link column named "Ambiently", and a long-text "Description" column for push mode's descriptions.
+- Push settings are the board's first group, the labels mapped to Ambiently's statuses (In progress and Tested to Working on it; Deployed and Completed to Done), and the Description column.
+- Boards are public, so everyone in the account can see them. The app's `boards:write` scope covers creating them; no further check is made.
+
+**Then.** The container is recorded with `created_for_repo`, in push mode from the moment it was made, so only work from then on is pushed. It is tied with source `created`, as the repository's push target unless the repository already pushes elsewhere. The connection's webhooks are then registered to cover it: Jira's one webhook is made again for all of the connection's projects, and monday.com's new board gets its own. A refusal from the tool (a permission, a scope) holds the repository back for an hour, and any other failure for ten minutes.
+
+**Verified** (Oct 15, 2026): both real adapters made a project (`APM`, team-managed, Task issue type) and a board (Status, link and Description columns, group "topics") for a made-up repository, and found each again on a second call rather than making another. Both were removed afterwards. The sweep has run only against the fakes (`services/worker/test/created.test.ts`).
 
 ## How an association gets made
 
@@ -238,7 +286,7 @@ A separate step, after the summarizer has written the token task's summary and o
 
 Only the first links on its own; everything else waits for a person's click. People can correct any of it (see Correcting associations). In push mode, a token task this step leaves with no link may then be given a new work item (see Modes: pull and push).
 
-After a link changes, or a linked token task's totals change, the work item's link is refreshed: on a debounce (at most once every few minutes per work item), never from `rollupTask`.
+After a link changes, or a linked token task's totals change, the work item's link is refreshed: on a debounce (at most once every few minutes per work item, and on a 1,000-call monday.com account at most hourly, see Rate limits), never from `rollupTask`. The engine schedules it beside `rollupTask` for every work item the task is linked to.
 
 **What leaves Ambiently.** Anything written to either tool can be read by everyone who can see that project or board, outside Ambiently's own visibility rules (prompt visibility, private tasks) and its retention. So: write derived data only (totals and a link), never prompts or replies; leave a private token task out of the totals that are written; and show cost per person only if a team turns it on (see the spec's open question on works councils). Push mode writes more than this; see What leaves Ambiently in push mode.
 
@@ -335,9 +383,22 @@ Ambiently's own locks still apply on its side: a title a person edited in Ambien
 
 Pull mode writes only totals and a link. Push mode also writes the token task's title and description. These are summaries, never prompts, replies or transcripts, and they have already passed the redaction rules applied to the summarizer's output. But they are drawn from what people asked their agents. In the tool, everyone who can see the project or board reads them, whatever the team's prompt visibility level. They also stay there after Ambiently's retention would have removed them, since retention and deletion in Ambiently do not reach the tool. The switch to push mode tells the admin this before it takes effect.
 
+### As built (Oct 15, 2026)
+
+Push mode is built for Jira and monday.com (`services/worker/src/integrations/push.ts`, `push-locks.ts`), with these decisions taken where the design above left room:
+
+- **It waits for a summary.** Without a summary a token task's title is its first prompt, and push writes summaries, never prompts. So a task is pushed only once the summarizer has written its title, or a person has; a deployment without a summarizer model creates nothing.
+- **The defaults the open decisions proposed:** created when Tested or quiet for 30 minutes, unassigned, statuses only on items Ambiently created, planned cards never pushed.
+- **One status per item.** The item shows In progress while any linked token task is In progress or Tested, and Completed once all are Completed or Deployed. Jira moves by status category through the first transition its workflow offers; naming a Jira status for each of Ambiently's is not built. monday.com uses the label map chosen at the switch.
+- **monday.com descriptions** go into a long-text column picked at the switch (none if the board has none), since `set_item_description_content` fails (stage 1). A create is one `create_item`; an update, link included, is one `change_multiple_column_values`.
+- **Locks compare values.** The integration acts as the admin who authorized it, so a field locks when the tool shows a value that is neither what Ambiently last wrote nor what it would write now (Jira's status by category). Descriptions are never locked, since neither tool's events carry them.
+- **A refused create** (a required field, a permission) is counted (`ambient_pms_item_writes_total`, outcome `refused`) and that task is not tried again for an hour. A refused transition is remembered and not tried again until the item's status changes.
+- **Switching** asks the tool again what it needs, so a stale form cannot slip a required field past it, and gives each tied repository without a push target this container as its target. Team admins can move a repository's target in the team's settings. Switching back clears the targets.
+- **Not built yet:** splits and merges of pushed tasks (they follow product-spec step 17), deleting a pushed item from the task panel when its task goes private, and Jira's bulk create.
+
 ### Budget
 
-Push adds a create and a few updates per token task. On Jira that is small against the points budget, and up to 50 issues can be created in one request (`/rest/api/3/issue/bulk`). On a monday.com Standard account (1,000 calls a day) it is the main cost. Unbatched, 200 token tasks a day at about five calls each would use the whole cap. So push writes are batched on the link's debounce as above. If monday.com counts a request carrying several mutations as one call (Verification strategy, stage 1), several items also share a request. The switch to push shows an estimate from the last 30 days of token tasks, and warns when it would pass half the day's calls.
+Push adds a create and a few updates per token task. On Jira that is small against the points budget, and up to 50 issues can be created in one request (`/rest/api/3/issue/bulk`). On a monday.com Standard account (1,000 calls a day) it is the main cost. Unbatched, 200 token tasks a day at about five calls each would use the whole cap. So push writes are batched on the link's debounce as above. As built, a monday.com create carries the item's first link (`create_item` with the link column), so a pushed task costs its create and about one refresh for the work after Tested. The busy day under Testing strategy, with its 50 tasks that name no item pushed, spends 510 calls where pull mode spends 411: just over half. Getting under half needs one of the choices under Open decisions. If monday.com counts a request carrying several mutations as one call (Verification strategy, stage 1), several items also share a request. The switch to push shows an estimate from the last 30 days of token tasks, and warns when it would pass half the day's calls.
 
 ### Disconnecting, and the key collision
 
@@ -362,17 +423,17 @@ Webhook deliveries and polled changes go through one path, built the way hook ev
 
 **Connecting** is for org admins, in Settings → Integrations:
 
-1. The admin enters the site or account and the credential: a Jira service account's client ID and secret, or a monday.com service user's or member's token.
-2. Ambiently tests it at once (Jira: `GET /rest/api/3/myself` and the project list; monday.com: `me` and the board list) and says plainly what failed.
+1. The admin clicks "Connect Jira" or "Connect monday.com", and authorizes Ambiently's app on the tool's own page, choosing the site or account there. The tool sends the browser back to the dashboard's callback, which checks that the request is this browser's, by this admin, within ten minutes, and exchanges the code for tokens.
+2. Ambiently tests the tokens at once (Jira: `accessible-resources`, `GET /rest/api/3/myself` and the project list; monday.com: `me` and the board list) before anything is kept, and says plainly what failed.
 3. The admin picks the projects or boards to connect, and for each monday.com board its status, assignee and link columns. Each starts in pull mode. Switching one to push is a separate step (see Choosing the mode).
-4. Ambiently sets up the webhooks. For Jira it shows a URL and a secret it generated, to paste into a Jira admin webhook. For monday.com it creates each board's webhooks itself. Until the first delivery arrives, the connection shows "waiting for Jira's webhook" and polling covers the gap.
+4. Ambiently sets up the webhooks itself, as its app: one for the site's connected projects on Jira, and each board's on monday.com. Where Jira refuses, the page offers a URL and secret for an admin webhook. Until the first delivery arrives, the connection shows it is waiting for one and polling covers the gap.
 5. Ambiently proposes ties by name, and runs the association step over the org's token tasks from the last 30 days, so recent work gets its links (proposal). That backfill writes links into the tool like any other link, within the budget. It never creates work items, whatever the mode.
 
-**Credentials** are sealed with the org's key, bound to the connection's ID. That key is the per-org key in `org.payload_key`, wrapped by the deployment's master key (`seal` in `payload-crypto.ts`). A credential is never shown again, logged, or returned by any query. Webhook secrets are generated by Ambiently and sealed the same way.
+**Credentials** (the app's tokens) are sealed with the org's key, bound to the connection's ID. That key is the per-org key in `org.payload_key`, wrapped by the deployment's master key (`seal` in `payload-crypto.ts`). A credential is never shown again, logged, or returned by any query. Webhook secrets are generated by Ambiently and sealed the same way.
 
-**Rotating.** An admin enters a new credential, and Ambiently tests it before it replaces the old one. A new webhook secret is accepted alongside the old one for 24 hours (proposal), then the old one stops working.
+**Reconnecting.** An admin clicks "Reconnect" and authorizes again; Ambiently tests the new tokens and replaces the old ones only if they reach the same site or account. A new webhook secret is accepted alongside the old one for 24 hours (proposal), then the old one stops working.
 
-**When a credential stops working** (revoked, expired, or its permissions taken away), the first 401 or 403 puts the connection in `credential_failed`. Syncing stops, with no retry storm; `pnpm service status` turns red, and org admins see it in the dashboard. Links stay as they are. Once a working credential is entered, polling catches up from where it stopped.
+**When a credential stops working** (revoked, expired, or its permissions taken away), the first 401, or a refused token grant, puts the connection in `credential_failed`. A 403 refuses only the call it answered: Jira returns one for a single project's missing permission while the credential still works elsewhere (Verification strategy, stage 1). Syncing stops, with no retry storm; `pnpm service status` turns red, and org admins see it in the dashboard. Links stay as they are. Once a working credential is entered, polling catches up from where it stopped.
 
 **When a project or board goes away** (deleted, archived, or out of the credential's reach), it is marked unreachable. Its work items are shown as stale, with their links and ties kept until an admin removes them.
 
@@ -392,8 +453,8 @@ All reads go through `lib/queries.ts` and `lib/settings-queries.ts`, and all wri
 
 | Screen | Who | What it shows and does |
 | --- | --- | --- |
-| Settings → Integrations (new, `settings/integrations`) | Org admins | Each connection with its state (connected, waiting for its first webhook, credential failing, paused, out of today's calls), when it last heard from the tool, and monday.com's calls left today. Each project or board's mode; for push mode, its issue type and required-field defaults or its group and status labels, the budget estimate, and creates the tool refused. Connect, rotate, switch modes and disconnect. While a connection is failing, a banner on every page tells org admins |
-| A team's page (`settings/teams/[prefix]`) | Team admins, org admins | Each repository's ties with their source (learned, name, picked, set by hand) and proposals waiting, and which tie is its push target. Tie and untie |
+| Settings → Integrations (new, `settings/integrations`) | Org admins | Each connection with its state (connected, waiting for its first webhook, credential failing, paused, out of today's calls), when it last heard from the tool, and monday.com's calls left today. Each project or board's mode; for push mode, its issue type and required-field defaults or its group and status labels, the budget estimate, and creates the tool refused. Connect, rotate, switch modes and disconnect. Per Jira or monday.com connection, whether a project or board is made for each repository, and which ones were. While a connection is failing, a banner on every page tells org admins |
+| A team's page (`settings/teams/[prefix]`) | Team admins, org admins | Each repository's ties with their source (learned, name, picked, set by hand, created) and proposals waiting, and which tie is its push target. Tie and untie |
 | Task panel, Links | Anyone who can see the task; correcting needs the right to edit it | Linked work items with how and why each was linked, suggestions, and the corrections under Correcting associations. An item push mode created says so. "Create in Jira" or "Create in monday.com" when the task has no item |
 | Work item page (new, `work-items/[id]`), where the tool's link leads | Anyone who can see at least one of its token tasks | The reference, title and status (the tool's own label), a link into the tool, and the totals. Its token tasks, each with owner, cost and how it was linked. Its history. For an item push mode created, which token task it was created for and which fields a person has taken over, with a way to clear each lock. A private token task counts in the totals but is listed only to those who may see it |
 | Team review list | Team admins | Automatic links from the last 7 days, newest first, each correctable in one click |
@@ -407,6 +468,8 @@ All reads go through `lib/queries.ts` and `lib/settings-queries.ts`, and all wri
 | --- | --- | --- |
 | `ambient_pms_requests_total` | Counter | Calls to a tool's API, by `tool` and `outcome` (`ok`, `rate_limited`, `auth_failed`, `error`) |
 | `ambient_pms_budget_remaining` | Gauge | What the tool says is left: monday.com's calls today, Jira's points where its headers report them, GitHub's requests this hour |
+| `ambient_pms_budget_limit` | Gauge | The whole budget, where it is known, so an alert can say what share is left |
+| `ambient_pms_missed_last_hour` | Gauge | Changes polling found in the last hour that no webhook had delivered, for `pnpm service status` |
 | `ambient_pms_events_total` | Counter | Deliveries and polled changes, by `tool` and `outcome` (`stored`, `refused`, `duplicate`, `handled`, `set_aside`, `missed_by_webhook`) |
 | `ambient_pms_oldest_event_seconds` | Gauge | Age of the oldest tool event not yet handled |
 | `ambient_pms_connections` | Gauge | Connections by `tool` and `state` |
@@ -427,7 +490,7 @@ All reads go through `lib/queries.ts` and `lib/settings-queries.ts`, and all wri
 | `AmbientPmsCreatesRefused` | A push-mode container's creates have been refused for an hour (a required field or a permission changed) | Warning |
 | `AmbientPmsDrift` | The nightly check repaired anything | Warning |
 
-**`pnpm service status`** gains a row for each tool, read from the worker's metrics. It turns red when a connection's credential fails, an event is set aside, webhooks have gone silent while polling still finds changes, or the day's budget is spent. As with the other red rows, the menu bar icon turns into a warning and posts a notification. `pnpm service retry` cannot give a dropped tool event back, and says so; the nightly check rereads its work item.
+**`pnpm service status`** gains a row for each tool, read from the worker's metrics. It turns red when a connection's credential fails, an event is set aside, webhooks have gone silent while polling still finds changes (three or more such changes in the last hour, since one or two can be a webhook still in flight when the poll ran), or the day's budget is spent. As with the other red rows, the menu bar icon turns into a warning and posts a notification. `pnpm service retry` cannot give a dropped tool event back, and says so; the nightly check rereads its work item.
 
 ## Data model sketch (proposal)
 
@@ -457,13 +520,13 @@ Running the tests needs no account. Unit, contract, replay, access and dashboard
 - the weekly live run;
 - trying the dashboard against a real tool.
 
-**In production, the accounts are the customer's, except GitHub's.** A deployment connects to a customer's Jira site with the service account their Atlassian admin creates (Connecting a Jira site). It connects to their monday.com account with their service user or a member's token (Connecting a monday.com account). Ambiently holds no Jira or monday.com account of its own for the product to run. GitHub is the exception: customers install Ambiently's own GitHub App, so Ambiently owns the production app and the relay that holds its key (`spec/github-integration.md`, Connecting GitHub).
+**In production, the sites and accounts are the customer's; the apps are Ambiently's.** A customer's admin authorizes Ambiently's Jira app on their site and Ambiently's monday.com app on their account (Connecting a Jira site, Connecting a monday.com account), as customers install Ambiently's GitHub App (`spec/github-integration.md`, Connecting GitHub). Ambiently owns the three production apps, registered apart from the development ones, and their client secrets. Where those secrets live for a deployment the customer runs is an open decision below.
 
 Every account below is a test account that Ambiently owns. Each is registered to an address Ambiently controls, not a developer's own work address, so it outlives any one developer. None of them is a customer's or anyone's work account, and none holds work data. Everything is free except where noted under What costs money.
 
 ### For all three
 
-- **A public HTTPS URL for webhooks.** Run a tunnel in front of the local dashboard's `POST /api/v1/integrations/{connection}`. Cloudflare's quick tunnels need no account; ngrok needs a free one. Jira accepts only HTTPS with a certificate from a globally trusted authority, on port 443 or one of its listed ports, and never port 80. A tunnel meets all of that.
+- **A public HTTPS URL for webhooks.** A tunnel in front of the local dashboard's `POST /api/v1/integrations/{connection}`. As built (Oct 15, 2026): `AMBIENT_WEBHOOK_URL` names the ngrok account's own static domain, and `pnpm service` runs `ngrok http 4100` on it at login, behind a traffic policy (`deploy/ngrok-webhooks.yml`) that lets through only a `POST` to that route with a connection ID and answers everything else with a 404 at ngrok's edge, since the dashboard's sign-in is a development stub. The dashboard hands out and registers webhooks at that address, while the links written into the tools keep pointing at the dashboard. Jira accepts only HTTPS with a certificate from a globally trusted authority, on port 443 or one of its listed ports, and never port 80. A tunnel meets all of that. A production deployment is reached at its own address and sets neither.
 - **Several test people.** Each tool needs more than one person, to make the changes "by a person" that the design must tell apart from the integration's own.
 - **Credentials kept out of the repository.** They reach the live tests as `TEST_JIRA_*`, `TEST_MONDAY_*` and `TEST_GITHUB_*`. Each live test runs only when its variables are set, like the bucket test with `TEST_S3_ENDPOINT`. The weekly run reads them from the GitHub Actions secrets of Ambiently's own repository.
 - **Webhook payloads are captured by hand,** through the tunnel, whenever fixtures are refreshed. The weekly run covers the API calls, not webhooks.
@@ -474,7 +537,7 @@ Every account below is a test account that Ambiently owns. Each is registered to
 | --- | --- | --- | --- |
 | An Atlassian account | Signing in to everything below | Free | Whoever creates the developer site becomes its org admin and Jira admin. Every setup step below needs both roles |
 | A cloud developer site (`go.atlassian.com/cloud-dev`) | The test Jira | Free. Jira Software for 5 users, Confluence for 5, Jira Service Management for 1 agent | "Developer instances should only be used for development and testing." No expiry is stated |
-| A service account with an OAuth 2.0 credential | The integration's own identity: the org connection under Connecting a Jira site | Free. Every org gets 5 service accounts; Atlassian Guard Standard raises that to 250. They "do not count towards your user limit" | Needs centralized user management: if Users and Groups appear under Directory in Atlassian Administration, the org has it. Give it Jira access and, on the test projects, *Browse projects*, *Create issues*, *Edit issues*, *Transition issues*, *Link issues* and *Delete issues*. The client secret is shown once |
+| A service account with an OAuth 2.0 credential | The live tests' and captures' identity, which need no one at a consent screen | Free. Every org gets 5 service accounts; Atlassian Guard Standard raises that to 250. They "do not count towards your user limit" | Needs centralized user management: if Users and Groups appear under Directory in Atlassian Administration, the org has it. Give it Jira access and, on the test projects, *Browse projects*, *Create issues*, *Edit issues*, *Transition issues*, *Link issues* and *Delete issues*. The client secret is shown once |
 | A second OAuth 2.0 credential on the same service account | Revoking, to test `credential_failed` | Free | Revoking is permanent, so the working credential is never the one revoked |
 | A second person | Renames and transitions made by a person (push mode's locks), and an assignee name on the reference copy | One of the site's 5 users | |
 
@@ -487,7 +550,9 @@ On the site itself, set up:
 
 **Permissions need Standard.** On the Free plan, project permissions, roles and issue-level security cannot be configured. Without them, the service account cannot be denied a permission. Three things depend on that: a 403 from the tool, a project that falls out of the credential's reach, and naming the missing permission when push mode is switched on. An Atlassian moderator has said the developer bundle should include Standard's permission features, but developers have reported developer sites switched to Free. After creating the site, check its plan under Billing in Atlassian Administration. If it is Free, run those captures within a Standard trial (Atlassian's pages give 7 or 14 days); otherwise they are tested on the fakes only.
 
-Not needed: an app in the Developer Console, Forge, Connect, a Marketplace listing, Atlassian Guard, an Organizations REST API key (People are not linked), or Jira Data Center.
+- **A development OAuth 2.0 (3LO) app** in Atlassian's Developer Console, owned by the person testing: its OAuth 2.0 authorization's callback URL `http://localhost:4100/api/v1/integrations/oauth/jira/callback`, and under Permissions, Jira API with the classic scopes `read:jira-work`, `write:jira-work`, `read:jira-user`, `manage:jira-webhook` and `manage:jira-configuration`. Its client ID and secret go in `.env` as `AMBIENT_JIRA_CLIENT_ID` and `AMBIENT_JIRA_CLIENT_SECRET`. Kept private: only its owner can authorize it, which is enough for one sandbox.
+
+Not needed: Forge, Connect, a Marketplace listing, Atlassian Guard, an Organizations REST API key (People are not linked), or Jira Data Center.
 
 ### monday.com
 
@@ -495,7 +560,7 @@ Not needed: an app in the Developer Console, Forge, Connect, a Marketplace listi
 | --- | --- | --- | --- |
 | A developer account (the sandbox) | The test monday.com | Free. The Free plan with higher limits: up to 10 seats, 1,000 items per product, unlimited boards, 25,000 integration actions a month, 10,000,000 complexity points, every product. It has account-, column- and item-level permissions and private boards | "For development and testing only", kept apart from work data. No expiry is stated. Its daily call cap is not stated either, so the budget test assumes Standard's 1,000 |
 | A service user | The integration's own identity, if service users hold up (stage 1) | Unknown: whether it takes a seat is a stage 1 question | In the `2026-10` schema (`create_service_user`) but not in the documentation found. Give it access to one private board, to check how it reaches private boards |
-| A dedicated member, with its personal token | The fallback identity if service users do not hold up | One seat | A full member: viewers and guests have no API token. The token is under Developers → API token in the profile menu. Regenerating it invalidates the old one at once |
+| A dedicated member, with its personal token | The live tests' and captures' identity, and a second person whose changes push mode's locks can tell from the authorizing admin's | One seat | A full member: viewers and guests have no API token. The token is under Developers → API token in the profile menu. Regenerating it invalidates the old one at once |
 | A second person | Changes made by a person, and names in people columns | One seat | Usually the developer who owns the sandbox |
 
 On the sandbox, set up:
@@ -506,7 +571,9 @@ On the sandbox, set up:
 - **A board with a required column**, for push mode's stage 1 row.
 - **monday dev's GitHub integration**, which the sandbox includes as one of every product. Connected to the GitHub test organization below, it answers the stage 1 question about branch names.
 
-Not needed: an app in the Developer Center, a Marketplace listing, or a paid plan. Ambiently uses no monday.com app, which is also why its webhooks are unsigned.
+- **A development app** in monday.com's Developer Center: under OAuth, the redirect URL `http://localhost:4100/api/v1/integrations/oauth/monday/callback` and the scopes `me:read`, `account:read`, `boards:read`, `boards:write` and `webhooks:write`. Its client ID and secret go in `.env` as `AMBIENT_MONDAY_CLIENT_ID` and `AMBIENT_MONDAY_CLIENT_SECRET`.
+
+Not needed: a Marketplace listing or a paid plan.
 
 ### GitHub
 
@@ -553,6 +620,9 @@ Nothing in this document has been tried against a live Jira site or monday.com a
 | A service account takes no Jira seat | Compare the site's user count before and after | Nothing to say | Say so on the connect screen | Nothing |
 | Points-based limits apply to service-account traffic | Read `X-RateLimit-*` and `Beta-RateLimit-Policy` on its responses | The budget counts points | The budget counts bursts only | Nothing |
 | A service account can register dynamic webhooks | Try `POST /rest/api/3/webhook` | Offered in place of the admin webhook | The admin webhook, as designed | Nothing |
+| Ambiently's Jira app can register a dynamic webhook at the dashboard's webhook URL, and its deliveries carry an HS256 JWT signed with the client secret | Connect through the app, pick a project, change an issue | Built as designed | The URL rule ("the same base URL as the app") or the JWT differs: an admin webhook, which the page already offers, and the check is corrected | Jira's webhooks (polling covers them) |
+| A refreshed Jira refresh token works after the old one is spent, across the worker and the dashboard | Let an access token run out with both running; read the connection's state | Built as designed | Find what Atlassian refused; the row lock is the place to fix it | Nothing else |
+| monday.com's app installs and authorizes through `force_install_if_needed`, and its token reads boards and makes webhooks with the scopes configured on the app | Connect through the app on the sandbox account | Built as designed | Request the scopes explicitly, or install the app by hand first | monday.com connections |
 | Admin webhooks sign with `X-Hub-Signature` and carry the fields the adapter reads | Capture `jira:issue_created`, `jira:issue_updated` (status, assignee, summary) and `jira:issue_deleted` | Built as designed | Fix the check and the fields read | The Jira webhook route |
 | monday.com service users work as the org credential | Create one, give it a private board, compare the seat count | Built as designed | A dedicated member's personal token | The monday.com connection |
 | `create_webhook` works with that token, and needs a known board permission | Create each event's webhook; capture the `challenge` and every event | Built as designed | Name the permission on the connect screen | monday.com webhooks |
@@ -576,6 +646,7 @@ Captured against `benkarst.atlassian.net` (Jira Free, added Oct 15, 2026 to the 
 | A service account takes no Jira seat | **Likely.** It reports `accountType: "app"`, and the site's user list holds it among 13 app accounts beside 1 person. The seat count in Atlassian Administration has not been compared |
 | Points-based limits apply to service-account traffic | **Not observed.** Responses carry only the burst limit (`RateLimit-Policy: "jira-burst-based";q=100;w=1`, `X-RateLimit-Limit` 200 to 350 by endpoint), no points headers. The budget counts bursts unless a 429 says otherwise |
 | A service account can register dynamic webhooks | **No.** `POST /rest/api/3/webhook` and `GET` both answer 500 with an empty body. The admin webhook stands, as designed |
+| Ambiently's Jira app can register a dynamic webhook at the dashboard's webhook URL, and its deliveries carry an HS256 JWT signed with the client secret | **Holds** (Oct 15, 2026). Connected through the app with the four classic scopes, KAN picked: Jira registered webhook 1 at the ngrok tunnel's address while the app's callback is on `localhost`, so "the same base URL as the app" did not refuse it. Creating and deleting an issue each delivered within seconds, with a bearer token the dashboard verified as HS256 with the client secret (both answered 202); the connection moved to `connected`, the copy was made and then marked deleted. Before the scopes were added to the app, Atlassian's consent page refused the request outright ("This app has requested Jira API scopes that have not been added to the app") |
 | Admin webhooks sign with `X-Hub-Signature` and carry the fields the adapter reads | **Holds.** A Jira admin webhook (issue created, updated, deleted; JQL `project = KAN`; a secret) delivered six events through a tunnel. Every one carried `X-Hub-Signature: sha256=…`, which Ambiently's own check (`checkDelivery`) verified with the real secret, and `X-Atlassian-Webhook-Identifier`. The normalizer read each: status categories todo → in_progress → done, renames, and the deletion. Fixture: `jira-webhooks-captured-2026-10-15.json` |
 | A Jira service account can create issues with a project's required fields and transition them by status category | **Holds.** In a company-managed space (`AC`) with a required short-text custom field, `createmeta` listed it (`customfield_10043`, type string); a create without it was refused with 400 and `errors` keyed by the field id; a create with a default succeeded; transitions by `to.statusCategory.key` moved it to In Progress and Done. The adapter reads `errors` by key: the messages arrived in the credential's language (Chinese). Deleting that issue was refused (403): a company-managed space's default permission scheme grants *Delete issues* to administrators only, and the Free plan cannot change it, so push mode's "delete the item" offer depends on the plan. Fixture: `jira-v3-ac-captured-2026-10-15.json` |
 | Deliveries say who made a change | **Holds.** Each delivery's `user` names the actor: the service account's changes carry its account (`accountType: "app"`), a person's carry theirs (`"atlassian"`). Push mode's locks can tell the integration's writes from a person's |
@@ -593,7 +664,7 @@ Captured against the `ambiently` account (Pro tier, during its trial, one member
 
 | Claim or question | Outcome |
 | --- | --- |
-| monday.com service users work as the org credential | **Not yet.** `create_service_user` made one (kind `service_user`); it takes no seat (active members stayed at 1, and it is not listed in User management). An admin can issue it a token (`regenerate_service_user_token`) and revoke it (`revoke_service_user_tokens`), but that token is refused for `me` and `create_item` ("missing required scopes") and can only read boards; nothing in the API or in Administration grants a service user scopes. The design falls back to a dedicated member's personal token, as stage 1 foresaw. The service user "Ambiently capture" remains in the account with no token: the API cannot delete one. Fixture: `monday-2026-10-service-user-captured-2026-10-15.json` |
+| monday.com service users work as the org credential | **Not yet.** `create_service_user` made one (kind `service_user`); it takes no seat (active members stayed at 1, and it is not listed in User management). An admin can issue it a token (`regenerate_service_user_token`) and revoke it (`revoke_service_user_tokens`), but that token is refused for `me` and `create_item` ("missing required scopes") and can only read boards; nothing in the API or in Administration grants a service user scopes. The design falls back to a dedicated member's personal token, as stage 1 foresaw. The service user "Ambiently capture" is kept in the account for further tests, with no token issued. Fixture: `monday-2026-10-service-user-captured-2026-10-15.json` |
 | `create_webhook` works with that token | **Holds.** Six webhooks on one board (create_item, change_name, change_column_value, change_status_column_value, item_archived, item_deleted) were created with a member's personal token and removed again. monday posted one challenge for the URL, then delivered create, rename, status changes and the deletion: unsigned, as expected for a personal token, so the secret in the URL is the only check, and each event carries a `triggerUuid` Ambiently now uses as the delivery id. Real shapes differ from the documentation: `create_pulse`, `update_name` (only `value.name`), `update_column_value` (a status column reports `columnType: "color"`, its label carries `is_done`), and `delete_pulse` (the item in `itemId`, not `pulseId`). The normalizer follows them, and marks which fields a delivery carried so a rename no longer resets a copy's status. Fixture: `monday-webhooks-captured-2026-10-15.json` |
 | Link columns can be set and cleared, status labels report done, people columns read back as names | **Holds, with a correction.** A link column was created (`create_column(column_type: link)`), written as `{url, text}` through `change_multiple_column_values`, read back (`text` is "text - url", `value` is JSON with `changed_at`), overwritten in place, and cleared by writing `null`. People columns read back names in `text` and `personsAndTeams` ids in `value`. Status labels carry no `is_done` flag of their own: the column's `settings_str` lists `labels` by index and `done_colors`, the indexes of the done labels (`[1]`, "Done"). The adapter reads done-ness from `done_colors` |
 | The daily call cap is per account or per token | **Open, and not visible in headers.** Responses carry `minuteRate` (1,335 a minute), `concurrency` (80) and `complexityMinute` (1,000,000 a minute) in `RateLimit` and `RateLimit-Policy`, with no daily figure. The budget has to count calls itself, or read the daily cap from `DAILY_LIMIT_EXCEEDED` when it hits |
@@ -683,6 +754,7 @@ The test accounts, what each is for and what each costs, and how credentials rea
 
 The questions a real site can answer are in the table under Verification strategy, stage 1. These are left for a person to decide:
 
+- [ ] Where do the OAuth apps' client secrets live for a deployment a customer runs themselves? Options: the hosted relay exchanges codes and refreshes tokens for every deployment (as it does for GitHub), or each customer registers their own Jira and monday.com apps and enters them in `.env`. Until decided, the deployment holds them, which suits only deployments Ambiently runs.
 - [ ] Should cost per person ever be written into either tool?
 - [ ] Are three agreeing references in 30 days the right point to learn a tie, and is a whole Jira project or board narrow enough in practice?
 - [ ] Should a token task's owner be told when their work is linked automatically, or are the task panel and the team's review list enough?
@@ -691,8 +763,11 @@ The questions a real site can answer are in the table under Verification strateg
 - [ ] Is "Tested, or 30 minutes quiet" the right moment to create an item, and should small token tasks (under some cost or number of turns) never be pushed?
 - [ ] Should push mode also update the status of work items people created, not only those Ambiently created?
 - [ ] Should planned cards be pushed too, so work planned in Ambiently appears in the tool before an agent starts on it?
+- [ ] Should a project or board Ambiently created for a repository be archived when the repository stops being used, and should monday.com boards be made private or shareable rather than public?
+- [ ] Should a backfill over many repositories stop at some number of new projects per site and ask first?
+- [ ] On a 1,000-call monday.com account, push mode on the busy day spends 51% of the day's calls. Should items there be created only once a task has been quiet for 30 minutes (no refresh needed afterwards: about 460 calls), or should several items' writes share a request, which helps only if monday.com counts such a request as one call against the daily cap (stage 1 could confirm it only for the minute rate)?
 
-The proposals marked as such (the 500-character titles, the 30-day backfill, the 24-hour secret overlap, the alert thresholds, the 2% removal bar, and in push mode the 30-minute settle, the 24-hour hold for a waiting suggestion and pushing only token tasks active after the switch) are starting points to confirm once real traffic is seen.
+The proposals marked as such (the 500-character titles, the 30-day backfill, the 24-hour secret overlap, the alert thresholds, the 2% removal bar, the hourly link refresh on a 1,000-call monday.com account, the day a reference copy counts as confirmed, and in push mode the 30-minute settle, the 24-hour hold for a waiting suggestion and pushing only token tasks active after the switch) are starting points to confirm once real traffic is seen.
 
 ## Sources
 

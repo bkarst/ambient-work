@@ -1,0 +1,101 @@
+# promtool test rules alerts.test.yml: the integration alerts fire on what they describe, and not before.
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # A credential fails five minutes in and is fixed after half an hour.
+      - series: 'ambient_pms_connections{tool="monday",state="credential_failed"}'
+        values: '0x4 1x30 0x10'
+      # Polling finds a missed change every 15 minutes from the start, for two hours.
+      - series: 'ambient_pms_events_total{tool="jira",outcome="missed_by_webhook"}'
+        values: '0+0x9 1+0x14 2+0x14 3+0x14 4+0x14 5+0x14 6+0x14 7+0x14 8+0x20'
+      - series: 'ambient_pms_oldest_event_seconds'
+        values: '0x9 960x10 0x10'
+      - series: 'ambient_pms_events_total{tool="monday",outcome="set_aside"}'
+        values: '0x19 1x30'
+      - series: 'ambient_pms_budget_remaining{tool="monday"}'
+        values: '400x9 150x30'
+      - series: 'ambient_pms_budget_limit{tool="monday"}'
+        values: '1000x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AmbientPmsCredentialFailing
+      - eval_time: 16m
+        alertname: AmbientPmsCredentialFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, tool: monday }
+            exp_annotations:
+              summary: A monday connection's credential is failing
+              description: The tool refuses the credential, so nothing is read from it or written to it. An org admin connects a working one in Settings → Integrations, and polling catches up.
+      - eval_time: 40m
+        alertname: AmbientPmsCredentialFailing
+      - eval_time: 50m
+        alertname: AmbientPmsWebhooksSilent
+      - eval_time: 100m
+        alertname: AmbientPmsWebhooksSilent
+        exp_alerts:
+          - exp_labels: { severity: warning, tool: jira }
+            exp_annotations:
+              summary: Polling keeps finding jira changes that no webhook delivered
+              description: The tool's webhooks have stopped arriving or were removed. Polling still catches each change, later, and from the tool's budget.
+      - eval_time: 10m
+        alertname: AmbientPmsEventsWaiting
+      - eval_time: 13m
+        alertname: AmbientPmsEventsWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: A tool event has waited 16m 0s to be handled
+      - eval_time: 25m
+        alertname: AmbientPmsEventsWaiting
+      - eval_time: 15m
+        alertname: AmbientPmsEventsSetAside
+      - eval_time: 22m
+        alertname: AmbientPmsEventsSetAside
+        exp_alerts:
+          - exp_labels: { severity: warning, tool: monday }
+            exp_annotations:
+              summary: "monday events were set aside after failing five times"
+              description: Each left a note without its content on the stream's :dead list. pnpm service retry cannot give a tool event back; the nightly check rereads the work items they were about.
+      - eval_time: 40m
+        alertname: AmbientPmsEventsSetAside
+      - eval_time: 15m
+        alertname: AmbientPmsBudgetLow
+      - eval_time: 25m
+        alertname: AmbientPmsBudgetLow
+        exp_alerts:
+          - exp_labels: { severity: warning, tool: monday }
+            exp_annotations:
+              summary: Less than a fifth of monday's budget is left
+              description: On monday.com this is the day's calls, which reset at midnight UTC. Once they are spent, link writes and reads wait for the next day; webhooks still arrive.
+
+  - interval: 1m
+    input_series:
+      # Every create refused, one a minute, for two hours.
+      - series: 'ambient_pms_item_writes_total{tool="jira",kind="create",outcome="refused"}'
+        values: '0+1x120'
+      # One repair, twenty minutes in.
+      - series: 'ambient_pms_drift_total{tool="monday",kind="link"}'
+        values: '0x20 1x100'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AmbientPmsCreatesRefused
+      - eval_time: 90m
+        alertname: AmbientPmsCreatesRefused
+        exp_alerts:
+          - exp_labels: { severity: warning, tool: jira }
+            exp_annotations:
+              summary: "jira has refused push mode's creates for an hour"
+              description: A required field or a permission changed in the tool. The container's settings in Settings → Integrations list the refusals.
+      - eval_time: 15m
+        alertname: AmbientPmsDrift
+      - eval_time: 45m
+        alertname: AmbientPmsDrift
+        exp_alerts:
+          - exp_labels: { severity: warning, tool: monday }
+            exp_annotations:
+              summary: The nightly check repaired monday links or copies
+              description: A write was lost, or someone changed Ambiently's link by hand. ambient_pms_drift_total says which kind.

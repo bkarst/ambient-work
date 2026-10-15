@@ -4,8 +4,10 @@
 // keeps every request, for the budget and privacy checks. The tests drive it, and with
 // AMBIENT_PMS_FAKE=1 the worker and dashboard run against it in development. Its shapes are the
 // documented ones until stage 1 captures replace them.
-import type { PmsTool, WorkItemStatus } from "@ambiently/db";
-import { ToolError, type Adapter, type Budget, type ContainerFields, type ContainerRef, type ItemTarget, type LinkTotals, type NormalizedEvent, type ToolFailure, type WorkItemRef } from "./adapter";
+import type { PmsTool, PushSettings, TaskStatus, WorkItemStatus } from "@ambiently/db";
+import { ToolError, type Adapter, type ItemFields, type PushContainer, type PushRequirements, type Budget, type ContainerFields, type ContainerRef, type ItemTarget, type LinkTotals, type NormalizedEvent, type ToolFailure, type WorkItemRef, type Pacing } from "./adapter";
+import { containerMarker, projectKeyCandidates } from "./keys";
+import { linkText } from "./text";
 
 export interface FakeItem {
   externalId: string;
@@ -31,10 +33,29 @@ export class FakeTool {
   readonly items = new Map<string, FakeItem>();
   /** What Ambiently wrote, by item: the link's URL and text. */
   readonly links = new Map<string, { url: string; text: string }>();
-  readonly webhooks: { containerExternalId: string; url: string }[] = [];
+  readonly webhooks: { id: string; containerExternalId: string; url: string }[] = [];
   readonly calls: FakeCall[] = [];
   private failing: { failure: ToolFailure; remaining: number; retryAfterMs: number | null } | null = null;
   private budgetLeft: number | null = null;
+  /** How sparingly the tool asks to be used (monday.com's, in a test); without it, the defaults. */
+  pacing: Pacing | null = null;
+  /** The sites an authorization reaches (Jira's); without it, the tenant alone. */
+  sites: { id: string; host: string; name: string }[] | null = null;
+  /** Push mode: the fields a Jira project requires on create, which the switch has to supply. */
+  requiredOnCreate: { id: string; name: string; kind: "text" | "option" | "unsupported"; options?: { id: string; value: string }[] }[] = [];
+  /** Why the connection cannot create projects or boards (no admin rights); null when it can. */
+  cannotCreate: string | null = null;
+  /** Push mode: statuses the workflow refuses to move an item into. */
+  readonly refusedStatuses = new Set<TaskStatus>();
+  private created = 0;
+
+  /** Push mode: the next id and reference for an item created here. */
+  nextCreated(containerKey: string | null): { externalId: string; reference: string } {
+    this.created++;
+    if (this.tool === "jira") return { externalId: String(20000 + this.created), reference: `${containerKey ?? "FAKE"}-${900 + this.created}` };
+    const id = String(9000000000 + this.created);
+    return { externalId: id, reference: id };
+  }
 
   constructor(
     readonly tool: PmsTool,
@@ -163,7 +184,7 @@ export class FakeAdapter implements Adapter {
   async writeLink(item: ItemTarget, totals: LinkTotals) {
     this.fake.call("writeLink", { item: item.externalId, totals });
     if (!this.fake.items.has(item.externalId)) throw new ToolError("not_found", `${this.tool} fake: no item ${item.externalId}`);
-    this.fake.links.set(item.externalId, { url: totals.url, text: `${totals.tasks} agent task${totals.tasks === 1 ? "" : "s"} · ${formatTokens(totals.tokens)} tokens · $${totals.cost.toFixed(2)} estimated` });
+    this.fake.links.set(item.externalId, { url: totals.url, text: linkText(totals) });
   }
 
   async clearLink(item: ItemTarget) {
@@ -173,24 +194,103 @@ export class FakeAdapter implements Adapter {
 
   async registerWebhooks(containers: ContainerRef[], url: string) {
     this.fake.call("registerWebhooks", { containers: containers.map((c) => c.externalId), url });
-    for (const c of containers) this.fake.webhooks.push({ containerExternalId: c.externalId, url });
+    const made: Record<string, string[]> = {};
+    for (const c of containers) {
+      const id = `wh-${this.fake.webhooks.length + 1}`;
+      this.fake.webhooks.push({ id, containerExternalId: c.externalId, url });
+      made[c.externalId] = [id];
+    }
+    return made;
   }
 
   async removeWebhooks(containers: ContainerRef[]) {
     this.fake.call("removeWebhooks", { containers: containers.map((c) => c.externalId) });
-    const gone = new Set(containers.map((c) => c.externalId));
-    for (let i = this.fake.webhooks.length - 1; i >= 0; i--) if (gone.has(this.fake.webhooks[i].containerExternalId)) this.fake.webhooks.splice(i, 1);
+    const gone = new Set(containers.flatMap((c) => c.webhookIds ?? []));
+    for (let i = this.fake.webhooks.length - 1; i >= 0; i--) if (gone.has(this.fake.webhooks[i].id)) this.fake.webhooks.splice(i, 1);
   }
 
   budget() {
     return this.fake.budget();
   }
-}
 
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
-  return String(n);
+  pacing(): Pacing {
+    return this.fake.pacing ?? { linkRefreshMs: 0, openItemsMs: 5 * 60_000 };
+  }
+
+  async createWorkItem(container: PushContainer, fields: ItemFields & { title: string }, link?: LinkTotals): Promise<WorkItemRef & { linkWritten: boolean }> {
+    this.fake.call("createWorkItem", { container: container.externalId, fields, settings: container.pushSettings, link: link ? { tasks: link.tasks, tokens: link.tokens, cost: link.cost } : null });
+    const missing = this.fake.requiredOnCreate.filter((f) => container.pushSettings.requiredFields?.[f.id] === undefined);
+    if (missing.length) throw new ToolError("refused", `${this.tool} fake: ${missing.map((f) => f.name).join(", ")} required`);
+    const { externalId, reference } = this.fake.nextCreated(container.key);
+    const status = fields.status && !this.fake.refusedStatuses.has(fields.status) ? fields.status : null;
+    const item = this.fake.put({
+      externalId, reference, containerExternalId: container.externalId, title: fields.title,
+      statusCategory: status === "completed" || status === "deployed" ? "done" : status && status !== "planned" ? "in_progress" : "todo",
+      statusLabel: status ? (container.pushSettings.statusMap?.[status] ?? status) : null,
+    });
+    // As on monday.com, where the link column is set in the same call; Jira's remote link is a call of its own.
+    const linkWritten = this.tool === "monday" && !!link && !!container.linkField;
+    if (linkWritten) this.fake.links.set(externalId, { url: link!.url, text: linkText(link!) });
+    return { ...this.fake.ref(item), linkWritten };
+  }
+
+  async updateWorkItem(target: ItemTarget & { pushSettings: PushSettings }, fields: ItemFields, link?: LinkTotals) {
+    this.fake.call("updateWorkItem", { item: target.externalId, fields, link: link ? { tasks: link.tasks, tokens: link.tokens, cost: link.cost } : null });
+    const item = this.fake.items.get(target.externalId);
+    if (!item) throw new ToolError("not_found", `${this.tool} fake: no item ${target.externalId}`);
+    const refused = !!fields.status && this.fake.refusedStatuses.has(fields.status);
+    this.fake.put({
+      ...item,
+      title: fields.title ?? item.title,
+      ...(fields.status && !refused
+        ? { statusCategory: fields.status === "completed" || fields.status === "deployed" ? "done" : fields.status === "planned" ? "todo" : "in_progress", statusLabel: target.pushSettings.statusMap?.[fields.status] ?? fields.status }
+        : {}),
+      updatedAt: new Date(),
+    });
+    // monday.com writes the link in the same call; Jira writes it on its own.
+    const linkWritten = this.tool === "monday" && !!link;
+    if (linkWritten) this.fake.links.set(target.externalId, { url: link!.url, text: linkText(link!) });
+    return { linkWritten, statusRefused: refused };
+  }
+
+  async ensureContainerFor(repo: string, o: { name: string; avoidKeys: Set<string> }) {
+    this.fake.call("ensureContainerFor", { repo, name: o.name, avoid: [...o.avoidKeys].sort() });
+    if (this.fake.cannotCreate) throw new ToolError("refused", this.fake.cannotCreate);
+    const marker = containerMarker(repo);
+    const existing = [...this.fake.containers.values()].find((c) => (c as ContainerRef & { description?: string }).description === marker);
+    if (existing) return { container: existing, pushSettings: this.pushSettingsFor(), created: false };
+    const taken = new Set([...o.avoidKeys, ...[...this.fake.containers.values()].map((c) => c.key).filter((k): k is string => !!k)]);
+    const key = this.tool === "jira" ? projectKeyCandidates(repo, taken)[0] : null;
+    const externalId = this.tool === "jira" ? String(30000 + this.fake.containers.size) : String(5000000000 + this.fake.containers.size);
+    const container = { externalId, key, name: o.name, description: marker, ...(this.tool === "monday" ? { statusField: "status", linkField: "link" } : {}) };
+    this.fake.addContainer(container);
+    return { container, pushSettings: this.pushSettingsFor(), created: true };
+  }
+
+  private pushSettingsFor(): PushSettings {
+    return this.tool === "jira" ? { issueType: "10002" } : { groupId: "topics", statusMap: { in_progress: "Working on it", tested: "Working on it", completed: "Done", deployed: "Done" }, descriptionField: "long_text" };
+  }
+
+  async canCreateContainers() {
+    this.fake.call("canCreateContainers");
+    return this.fake.cannotCreate;
+  }
+
+  async pushRequirements(): Promise<PushRequirements> {
+    this.fake.call("pushRequirements");
+    if (this.tool === "monday") {
+      return {
+        tool: "monday", groups: [{ id: "topics", title: "New work" }], groupId: "topics", statusLabels: ["Not Started", "Working on it", "Done", "Stuck"],
+        statusMap: { planned: "Not Started", in_progress: "Working on it", tested: "Working on it", completed: "Done", deployed: "Done" }, longTextColumns: [{ id: "long_text", title: "Description" }],
+      };
+    }
+    return { tool: "jira", issueTypes: [{ id: "10002", name: "Task" }, { id: "10004", name: "Bug" }], issueType: "10002", requiredFields: this.fake.requiredOnCreate };
+  }
+
+  async sites() {
+    this.fake.call("sites");
+    return this.fake.sites ?? [{ id: this.fake.tenant.tenantId, host: this.fake.tenant.name, name: this.fake.tenant.name }];
+  }
 }
 
 /** The fakes of a process, one per tool, shared by every connection to that tool. */
@@ -216,6 +316,8 @@ export class FakeRegistry {
 export function seedFakes(fakes: FakeRegistry, now = new Date()): void {
   const jira = fakes.get("jira");
   jira.addContainer({ externalId: "10001", key: "PAY", name: "Payments" }).addContainer({ externalId: "10002", key: "OPS", name: "Operations" });
+  // Jira's PAY-1 beside Ambiently's own PAY-1: the replay scenario jiraKeyCollision works on it (deploy/smoke.sh).
+  jira.put({ externalId: "10101", containerExternalId: "10001", reference: "PAY-1", title: "Fix receipt rounding", statusCategory: "in_progress", statusLabel: "In Progress", assignees: ["Dana Okafor"], updatedAt: now });
   jira.put({ externalId: "10142", containerExternalId: "10001", reference: "PAY-142", title: "Retry uploads that time out", statusCategory: "in_progress", statusLabel: "In Progress", assignees: ["Dana Okafor"], updatedAt: now });
   jira.put({ externalId: "10150", containerExternalId: "10001", reference: "PAY-150", title: "Rate limit the upload API", statusCategory: "todo", statusLabel: "To Do", assignees: [], updatedAt: now });
   jira.put({ externalId: "10007", containerExternalId: "10001", reference: "PAY-7", title: "Webhook retries with backoff", statusCategory: "done", statusLabel: "Done", assignees: ["Lee Tanaka"], updatedAt: now });

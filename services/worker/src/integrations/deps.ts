@@ -4,6 +4,7 @@ import type { pmsConnection, pmsContainer, PmsTool } from "@ambiently/db";
 import type { ModelConfig } from "../config";
 import type { KeyRing } from "../payload-crypto";
 import type { FakeRegistry } from "./fake";
+import type { OAuthApps } from "./oauth";
 
 export type ConnectionRow = typeof pmsConnection.$inferSelect;
 export type ContainerRow = typeof pmsContainer.$inferSelect;
@@ -24,8 +25,16 @@ export interface IntegrationDeps {
   fakes?: FakeRegistry | null;
   /** The product's own model access, for title candidates. Without it that step is skipped. */
   model?: ModelConfig | null;
+  /** Ambiently's OAuth apps for Jira and monday.com: connections authorized through them refresh their tokens with these. */
+  oauth?: OAuthApps;
+  /** Where the tools deliver webhooks, when not at the dashboard's address (AMBIENT_WEBHOOK_URL). */
+  webhookBaseUrl?: string | null;
   /** Where the dashboard is reached from outside: what the links written into tools point at. */
   dashboardUrl: string;
+  /** How the real adapters reach the tools; tests pass one that replays recorded responses. Defaults to the global fetch. */
+  fetch?: typeof fetch;
+  /** The language labels are asked for in (Jira returns them in its credential's own language otherwise). Defaults to en-US. */
+  language?: string;
   /** Told of a tool event given up on, so the loss is seen and not only counted. */
   setAside?: (note: DroppedToolEvent) => Promise<unknown>;
 }

@@ -151,8 +151,8 @@ let n = 0;
 for (const name of names) redact.exact(name, `Person ${++n}`);
 // People's numeric ids too: they appear bare, and inside the JSON of people column values.
 const ids = new Set<string>([me.body?.data?.me?.id, ...(users.body?.data?.users ?? []).map((u) => u.id)].filter((i): i is string => !!i));
-// Every user id the session saw, a service user's included.
-for (const s of rec.capture.steps) JSON.stringify(s.body).replace(/"id":"(\d{6,12})","(?:name|kind)"/g, (_, id: string) => (ids.add(id), ""));
+// Every user id the session saw, a service user's included: from the user lists only, since boards and items carry ids of the same shape.
+for (const s of rec.capture.steps.filter((x) => /^users|create service user/.test(x.name))) JSON.stringify(s.body).replace(/"id":"(\d{6,12})"/g, (_, id: string) => (ids.add(id), ""));
 let k = 0;
 for (const id of ids) redact.word(id, String(1000000 + ++k));
 const file = rec.save(redact);

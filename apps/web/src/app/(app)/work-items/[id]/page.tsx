@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { clearPushLockAction } from "@/app/settings-actions";
 import { Avatar, StatusDot } from "@/components/bits";
+import { RowAction } from "@/components/settings-form";
 import { clock, money, STATUS_LABEL, tokens, TOOL_LABEL } from "@/lib/format";
 import { getWorkItem } from "@/lib/work-item-queries";
 import { getViewer } from "@/lib/viewer";
@@ -39,7 +41,21 @@ export default async function WorkItemPage({ params }: { params: Promise<{ id: s
           {w.lastWrittenAt ? `Written into ${TOOL_LABEL[w.tool]} ${clock(w.lastWrittenAt)}.` : `Not yet written into ${TOOL_LABEL[w.tool]}.`}
           {w.hidden > 0 && ` ${w.hidden} private ${w.hidden === 1 ? "task counts" : "tasks count"} toward the totals and ${w.hidden === 1 ? "is" : "are"} not listed here.`}
         </p>
-        {w.createdForTaskId && <p className="mt-1 text-meta text-muted">Created by Ambiently in push mode.{w.lockedFields.length ? ` Fields a person has taken over: ${w.lockedFields.join(", ")}.` : ""}</p>}
+        {w.createdForTaskId && (
+          <div className="mt-1 text-meta text-muted">
+            <p>Created by Ambiently in push mode. It keeps the title, description and status current, except for fields a person changes in the tool.</p>
+            {w.lockedFields.length > 0 && (
+              <ul className="mt-1 flex flex-wrap items-center gap-3">
+                {w.lockedFields.map((f) => (
+                  <li key={f} className="flex items-center gap-2">
+                    <span>A person took over its {f}.</span>
+                    {w.canUnlock && <RowAction action={clearPushLockAction.bind(null, w.id, f)}>Give it back to Ambiently</RowAction>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </section>
 
       <section aria-label="Tasks" className="rounded-xl border border-line bg-surface p-4">

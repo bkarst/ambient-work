@@ -74,6 +74,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check the Prometheus config and alert rules
         run: docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus check config /etc/prometheus/prometheus.yml
+      - name: Test the alert rules
+        run: docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool prom/prometheus test rules alerts.test.yml
       # Nothing is set first: the stack has to generate its own secrets. The stub provider answers
       # model calls, so nothing here reaches a real provider.
       - name: Build and start the stack

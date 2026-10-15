@@ -20,9 +20,9 @@ struct Status: Decodable {
 }
 
 /// The rows the menu shows, in the script's order, with the names people know them by.
-let titles = ["proxy": "Proxy", "worker": "Worker", "web": "Dashboard", "postgres": "Postgres", "redis": "Redis", "set aside": "Set aside", "hooks": "Claude Code hooks"]
+let titles = ["proxy": "Proxy", "worker": "Worker", "web": "Dashboard", "postgres": "Postgres", "redis": "Redis", "set aside": "Set aside", "hooks": "Claude Code hooks", "jira": "Jira", "monday": "monday.com", "github": "GitHub", "tools": "Jira and monday.com", "tunnel": "Webhook tunnel"]
 /// The parts whose logs the Logs submenu opens.
-let logged = ["web", "worker", "proxy"]
+let logged = ["web", "worker", "proxy", "tunnel"]
 
 final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let script: String

@@ -61,10 +61,21 @@ LOG_LIMIT = 10 * 1024 * 1024
 BANNER = "[service] starting "
 # The worker's consumer group (services/worker/src/consumer.ts).
 GROUP = "ambient-workers"
+# Where the worker serves its metrics when .env names no port: the compose stack's. Read for the tool rows.
+WORKER_METRICS_PORT = 9465
+# Changes found only by polling in the last hour before a tool's webhooks count as silent. One or two can be
+# a webhook still in flight when the poll ran.
+SILENT_AFTER = 3
 # Where the Claude Code hook forwarder keeps events until the dashboard has them (installer/connect.py).
 FORWARDER = Path.home() / ".ambient-work"
 # The install command, whose forwarder keeps that queue and knows how to read it (`hook_backlog`).
 INSTALLER = REPO / "installer" / "connect.py"
+# The tunnel that brings the tools' webhooks to the dashboard: ngrok on the domain .env names in
+# AMBIENT_WEBHOOK_URL, behind a policy that lets only webhook deliveries through. A part of its own,
+# run only when that setting names an ngrok domain.
+TUNNEL = "tunnel"
+TUNNEL_POLICY = REPO / "deploy" / "ngrok-webhooks.yml"
+NGROK_HOSTS = (".ngrok-free.dev", ".ngrok-free.app", ".ngrok.dev", ".ngrok.app", ".ngrok.io")
 # The menu bar item: an agent of its own, built from menu-bar.swift on this Mac.
 MENU = "menu"
 MENU_SOURCE = REPO / "deploy" / "menu-bar.swift"
@@ -111,6 +122,8 @@ def url(part: str, path: str = "") -> str:
 
 
 def command(part: str) -> List[str]:
+    if part == TUNNEL:
+        return tunnel_command(tunnel_url(dotenv()) or "")
     if part == "proxy":
         return ["/bin/bash", str(REPO / "router" / "dev-proxy.sh")]
     if part == "worker":
@@ -142,6 +155,31 @@ def dotenv() -> Dict[str, str]:
             value = value.split(" #", 1)[0].rstrip()
         values[key.strip()] = value
     return values
+
+
+def webhook_url(env: Dict[str, str]) -> Optional[str]:
+    """Where the tools deliver webhooks, when .env says (AMBIENT_WEBHOOK_URL, which the dashboard reads too)."""
+    return env.get("AMBIENT_WEBHOOK_URL", "").strip().rstrip("/") or None
+
+
+def tunnel_url(env: Dict[str, str]) -> Optional[str]:
+    """The ngrok domain the tunnel serves: AMBIENT_WEBHOOK_URL when it names one. Any other address is
+    someone else's to serve, and no tunnel runs for it."""
+    url = webhook_url(env)
+    parsed = urllib.parse.urlparse(url) if url else None
+    return url if parsed and parsed.scheme == "https" and (parsed.hostname or "").endswith(NGROK_HOSTS) else None
+
+
+def tunnel_command(url: str) -> List[str]:
+    """ngrok forwarding that domain to the dashboard, with the policy that refuses all but deliveries.
+    Its request inspector is off, so the deliveries' contents are not kept in memory for viewing."""
+    return ["ngrok", "http", str(PORTS["web"]), "--url", url, "--traffic-policy-file", str(TUNNEL_POLICY),
+            "--inspect=false", "--log", "stdout", "--log-format", "logfmt", "--log-level", "info"]
+
+
+def service_parts(env: Dict[str, str]) -> Tuple[str, ...]:
+    """The parts launchd runs: the three, and the tunnel while .env wants one or its agent is still installed."""
+    return PARTS + ((TUNNEL,) if tunnel_url(env) or installed(TUNNEL) else ())
 
 
 def postgres_address(env: Dict[str, str]) -> Address:
@@ -253,7 +291,8 @@ def waiting(env: Dict[str, str]) -> Tuple[int, int]:
 
 def set_aside(env: Dict[str, str]) -> Tuple[int, Optional[float]]:
     """How many things the worker gave up on and parked beside the stream, and when it parked the latest:
-    call records that failed five deliveries (consumer.ts), and notes of hook events it dropped (hooks.ts)."""
+    call records that failed five deliveries (consumer.ts), and notes of hook events (hooks.ts) and tool
+    events (integrations/events.ts) it dropped."""
     stream = env.get("AMBIENT_STREAM") or "ambient:calls"
     count, latest = redis(env, ["XLEN", f"{stream}:dead"], ["XREVRANGE", f"{stream}:dead", "+", "-", "COUNT", "1"])
     when = int(latest[0][0].split("-")[0]) / 1000 if isinstance(latest, list) and latest else None
@@ -266,7 +305,7 @@ def set_aside_row(count: int, latest: Optional[float]) -> Dict[str, str]:
     return {
         "name": "set aside", "state": f"{count} item{'' if count == 1 else 's'}", "level": "red",
         "detail": f"not on the dashboard: the worker gave up on them after five tries{when}",
-        "note": "Why: pnpm service logs worker. Once fixed, pnpm service retry gives them back.",
+        "note": "Why: pnpm service logs worker. Once fixed, pnpm service retry gives call records back and clears notes of dropped events.",
     }
 
 
@@ -294,6 +333,103 @@ def hooks_row(backlog: Dict[str, Any]) -> Dict[str, str]:
     return {"name": "hooks", "state": "sent", "level": "green", "detail": "no Claude Code events waiting on this machine", "note": ""}
 
 
+def worker_metrics_port(env: Dict[str, str]) -> int:
+    """The port the worker serves its metrics on: .env's, else the default. 0 is off."""
+    value = env.get("AMBIENT_WORKER_METRICS_PORT", "").strip()
+    return int(value) if value.isdigit() else WORKER_METRICS_PORT
+
+
+def parse_metrics(text: str) -> List[Tuple[str, Dict[str, str], float]]:
+    """Prometheus' text format, as the worker writes it (metrics.ts): name, labels, value."""
+    samples = []
+    for line in text.splitlines():
+        m = re.match(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})? (\S+)$', line)
+        if not m:
+            continue
+        labels = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', m.group(2) or ""))
+        try:
+            samples.append((m.group(1), labels, float(m.group(3))))
+        except ValueError:
+            continue
+    return samples
+
+
+def worker_metrics(port: int) -> Optional[List[Tuple[str, Dict[str, str], float]]]:
+    """What the worker's metrics port says, or None when it is off or does not answer."""
+    if not port:
+        return None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=3) as res:
+            return parse_metrics(res.read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+
+
+def tool_notes(env: Dict[str, str]) -> Dict[str, int]:
+    """Tool events the worker gave up on, by tool: the notes it parked beside the stream (main.ts)."""
+    stream = env.get("AMBIENT_STREAM") or "ambient:calls"
+    [entries] = redis(env, ["XRANGE", f"{stream}:dead", "-", "+", "COUNT", "10000"])
+    out: Dict[str, int] = {}
+    for _, fields in entries if isinstance(entries, list) else []:
+        values = dict(zip(fields[::2], fields[1::2]))
+        if "pms" in values:
+            try:
+                tool = str(json.loads(values["pms"]).get("tool") or "tool")
+            except ValueError:
+                tool = "tool"
+            out[tool] = out.get(tool, 0) + 1
+    return out
+
+
+def tool_rows(samples: Optional[List[Tuple[str, Dict[str, str], float]]], notes: Dict[str, int], port: int) -> List[Dict[str, str]]:
+    """A row for each connected tool (spec/pms-integration.md § Operations). Red when a connection's
+    credential fails, an event was set aside, webhooks have gone silent while polling still finds
+    changes, or the day's budget is spent."""
+    if samples is None:
+        detail = f"the worker's metrics port :{port} does not answer" if port else "AMBIENT_WORKER_METRICS_PORT is 0"
+        return [{"name": "tools", "state": "no metrics", "level": "yellow", "detail": detail, "note": "Jira and monday.com connections cannot be checked."}]
+    states: Dict[str, Dict[str, int]] = {}
+    remaining: Dict[str, float] = {}
+    limit: Dict[str, float] = {}
+    missed: Dict[str, float] = {}
+    for name, labels, value in samples:
+        tool = labels.get("tool")
+        if not tool:
+            continue
+        if name == "ambient_pms_connections" and value:
+            states.setdefault(tool, {})[labels.get("state", "?")] = int(value)
+        elif name == "ambient_pms_budget_remaining":
+            remaining[tool] = value
+        elif name == "ambient_pms_budget_limit":
+            limit[tool] = value
+        elif name == "ambient_pms_missed_last_hour":
+            missed[tool] = value
+    rows = []
+    for tool in sorted(set(states) | set(notes)):
+        count = sum(states.get(tool, {}).values())
+        connections = f"{count} connection{'' if count == 1 else 's'}"
+        budget = f", {int(remaining[tool]):,} of {int(limit[tool]):,} calls left today" if tool == "monday" and tool in remaining and tool in limit else ""
+
+        def row(state: str, level: str, detail: str, note: str = "") -> None:
+            rows.append({"name": tool, "state": state, "level": level, "detail": detail, "note": note})
+
+        failing = states.get(tool, {}).get("credential_failed", 0)
+        if failing:
+            row("credential failing", "red", f"{failing} of {connections}: nothing is read from it or written to it", "An org admin connects a working credential in Settings → Integrations.")
+        elif notes.get(tool):
+            n = notes[tool]
+            row(f"{n} set aside", "red", f"{n} event{'' if n == 1 else 's'} given up on after five tries", "Why: pnpm service logs worker. pnpm service retry clears them; tool events cannot be given back.")
+        elif tool in remaining and remaining[tool] <= 0:
+            row("out of calls", "red", f"{connections}: today's calls are spent; they come back at midnight UTC", "Links and reads wait until then; webhooks still arrive.")
+        elif missed.get(tool, 0) >= SILENT_AFTER:
+            row("webhooks silent", "red", f"{int(missed[tool])} changes in the last hour came only by polling{budget}", "The tool's webhooks stopped or were removed: reconnect the board or project in Settings → Integrations.")
+        elif count and states[tool].get("waiting_for_webhook", 0) == count:
+            row("polling", "green", f"{connections}, no webhook has arrived yet{budget}")
+        else:
+            row("connected", "green", f"{connections}{budget}")
+    return rows
+
+
 def retry() -> int:
     """Puts the call records the worker set aside back on its stream, and clears the notes of hook events
     it dropped, saying what they were: those events are gone. The worker is idempotent on a call's id,
@@ -304,12 +440,14 @@ def retry() -> int:
     [entries] = redis(env, ["XRANGE", dead, "-", "+"])
     if isinstance(entries, RedisError):
         raise Problem(f"Could not read {dead}: {entries}")
-    records = [(entry_id, fields) for entry_id, fields in entries if "hooks" not in fields[::2]]
+    noted = ("hooks", "pms")
+    records = [(entry_id, fields) for entry_id, fields in entries if not any(k in fields[::2] for k in noted)]
     notes = [(entry_id, json.loads(dict(zip(fields[::2], fields[1::2]))["hooks"])) for entry_id, fields in entries if "hooks" in fields[::2]]
+    tools = [(entry_id, json.loads(dict(zip(fields[::2], fields[1::2]))["pms"])) for entry_id, fields in entries if "pms" in fields[::2]]
     added = redis(env, *[["XADD", stream, "*", *fields] for _, fields in records]) if records else []
     # A record leaves the list only once it is back on the stream.
     back = [entry_id for (entry_id, _), reply in zip(records, added) if not isinstance(reply, RedisError)]
-    gone = back + [entry_id for entry_id, _ in notes]
+    gone = back + [entry_id for entry_id, _ in notes] + [entry_id for entry_id, _ in tools]
     if gone:
         redis(env, ["XDEL", dead, *gone])
     if not entries:
@@ -320,6 +458,8 @@ def retry() -> int:
         print(f"{len(records) - len(back)} could not be put back on {stream} and are still set aside.", file=sys.stderr)
     for _, note in notes:
         print(f"Cleared: the worker dropped {note.get('events')} hook events of session {note.get('sessionId')} ({note.get('harness')}) at {note.get('at')}, after: {note.get('error')}. Those events cannot be given back.")
+    for _, note in tools:
+        print(f"Cleared: the worker gave up on a {note.get('tool')} {note.get('kind')} event of connection {note.get('connectionId')} at {note.get('at')}, after: {note.get('error')}. A tool event cannot be given back; its work item is read again when it next changes.")
     return 0 if len(back) == len(records) else 1
 
 
@@ -364,7 +504,7 @@ def agent_path() -> str:
     (node_modules/.bin) are left out.
     """
     dirs = []
-    for tool in ("node", "pnpm", "uv", "python3"):
+    for tool in ("node", "pnpm", "uv", "python3", "ngrok"):
         found = shutil.which(tool)
         if found:
             dirs.append(os.path.realpath(os.path.dirname(found)))
@@ -579,6 +719,8 @@ def answering(part: str) -> bool:
     if part == "web":
         # The first request compiles the page, which takes a while.
         return isinstance(http_status(url(part, HEALTH[part]), 30), int)
+    if part == TUNNEL:
+        return tunnel_state(this_run(part, state["pid"]))[0] == "online"
     return bool(worker_ready(state["pid"]))
 
 
@@ -593,6 +735,46 @@ def uptime(pid: str) -> str:
     if hours:
         return f"{hours}h {minutes}m"
     return f"{minutes}m" if minutes else f"{seconds}s"
+
+
+def tunnel_state(lines: List[str]) -> Tuple[str, str]:
+    """What ngrok's log says of the tunnel this run: online, connecting, or failed, with ngrok's reason."""
+    state, reason = "connecting", ""
+    for line in lines:
+        m = re.search(r'msg="([^"]*)"', line)
+        msg = m.group(1) if m else ""
+        err = re.search(r'err="((?:[^"\\]|\\.)*)"|err=(\S+)', line)
+        why = (err.group(1) or err.group(2) or "") if err else ""
+        if msg in ("started tunnel", "client session established", "tunnel session started"):
+            state, reason = "online", ""
+        elif "lvl=crit" in line or msg == "command failed" or "ERR_NGROK" in why:
+            state, reason = "failed", why or msg
+        elif msg in ("session closing", "failed to reconnect session") or msg.startswith("session closed"):
+            if why and why != "<nil>":
+                state, reason = "connecting", why
+    return state, reason
+
+
+def tunnel_row(url: Optional[str], state: Optional[Dict[str, str]], lines: List[str], running: str) -> Dict[str, str]:
+    """The tunnel as a row. Off or failing is trouble: webhooks stop arriving, and only polling brings
+    the changes, later. Connecting is a moment's reconnect."""
+    where = urllib.parse.urlparse(url).hostname if url else None
+
+    def row(st: str, level: str, detail: str, note: str = "") -> Dict[str, str]:
+        return {"name": TUNNEL, "state": st, "level": level, "detail": detail, "note": note}
+
+    if not url:
+        return row("not wanted", "yellow", "AMBIENT_WEBHOOK_URL in .env names no ngrok domain", "pnpm service stop tunnel removes it.")
+    if not state:
+        return row("off", "red", f"webhooks sent to {where} are not reaching this Mac", "pnpm service start tunnel turns it on.")
+    if "pid" not in state:
+        return row("restarting", "yellow", f"last exit {state.get('last exit code', '?')}", next((x.strip() for x in reversed(lines) if x.strip()), ""))
+    st, reason = tunnel_state(lines)
+    if st == "online":
+        return row(running, "green", f"webhooks reach the dashboard at {where}")
+    if st == "connecting":
+        return row(running, "yellow", "connecting to ngrok", reason)
+    return row("failing", "red", reason or "ngrok refused the tunnel", "pnpm service logs tunnel")
 
 
 class Paint:
@@ -644,6 +826,11 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
             detail = f"answered {answer}"
         row(part, running, "yellow", detail, last_line(part, pid=pid))
 
+    if TUNNEL in service_parts(env):
+        state = job(TUNNEL)
+        pid = (state or {}).get("pid")
+        rows.append(tunnel_row(tunnel_url(env), state, this_run(TUNNEL, pid) if pid else this_run(TUNNEL), f"running {uptime(pid)}".strip() if pid else ""))
+
     pg = postgres_address(env)
     if reachable(pg):
         row("postgres", "up", "green", shown(pg))
@@ -662,6 +849,15 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
     if (FORWARDER / "hooks.json").exists():
         rows.append(hooks_row(hook_backlog()))
 
+    worker = job("worker")
+    if worker and "pid" in worker:
+        port = worker_metrics_port(env)
+        try:
+            notes = tool_notes(env)
+        except (OSError, RedisError):
+            notes = {}
+        rows.extend(tool_rows(worker_metrics(port), notes, port))
+
     menu = job(MENU)
     if menu:
         row(MENU, "running" if "pid" in menu else "quit", "green" if "pid" in menu else "yellow", "in the menu bar" if "pid" in menu else "pnpm service start brings it back")
@@ -673,11 +869,12 @@ def status(as_json: bool = False) -> int:
 
     Returns 0 only when everything is on and answering.
     """
-    specs = {part: installed(part) for part in PARTS}
+    specs = {part: installed(part) for part in service_parts(dotenv())}
     rows = check(specs)
     # Events waiting for the next hook to send them, or a menu bar item someone quit, are worth showing
     # but are not trouble. Events stuck or a forwarder failing are: work stops reaching the dashboard.
-    healthy = all(r["level"] == "green" or (r["level"] == "yellow" and r["name"] in ("hooks", MENU)) for r in rows)
+    # Tools that cannot be checked because the worker's metrics are off are not trouble either.
+    healthy = all(r["level"] == "green" or (r["level"] == "yellow" and r["name"] in ("hooks", MENU, "tools", TUNNEL)) for r in rows)
     if as_json:
         print(json.dumps({"on": any(specs.values()), "healthy": healthy, "dashboard": url("web"), "logs": str(LOGS), "rows": rows}))
     else:
@@ -689,7 +886,7 @@ def show(rows: List[Dict[str, str]], specs: Dict[str, Optional[Dict[str, Any]]])
     """Prints the status as a table, with what starts at login above it and where the logs are below."""
     paint = Paint()
     width = shutil.get_terminal_size((100, 20)).columns
-    on = [part for part in PARTS if specs[part]]
+    on = [part for part in specs if specs[part]]
     where = str(REPO).replace(str(Path.home()), "~", 1)
     mode = installed_mode()
     print(f"Ambiently in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs["proxy"] else ""))
@@ -712,7 +909,7 @@ def show(rows: List[Dict[str, str]], specs: Dict[str, Optional[Dict[str, Any]]])
 
 def chosen(names: List[str], menu: bool = False) -> List[str]:
     """The parts named, in order, or all of them; with `menu`, the menu bar item counts as one."""
-    known = PARTS + ((MENU,) if menu else ())
+    known = service_parts(dotenv()) + ((MENU,) if menu else ())
     unknown = [name for name in names if name not in known]
     if unknown:
         raise Problem(f"There is no part called {unknown[0]}. The parts are {', '.join(known)}.")
@@ -741,6 +938,10 @@ def preflight(parts: List[str]) -> None:
         have = {name.split("+darwin-")[1].split("@")[0] for name in os.listdir(REPO / "node_modules" / ".pnpm") if name.startswith("@esbuild+darwin-")}
         if have and arch not in have:
             problems.append(f"The dependencies were installed for {', '.join(sorted(have))}, but node runs as {arch} in this shell. Run pnpm install from this shell, or run this from the terminal they were installed from.")
+    if TUNNEL in parts and not shutil.which("ngrok"):
+        problems.append("ngrok is not on the PATH, and the tunnel AMBIENT_WEBHOOK_URL asks for needs it: brew install ngrok, then ngrok config add-authtoken <token from dashboard.ngrok.com>.")
+    if TUNNEL in parts and not tunnel_url(dotenv()):
+        problems.append("AMBIENT_WEBHOOK_URL in .env names no ngrok domain, so there is no tunnel to run.")
     if "proxy" in parts and not (REPO / "router" / ".venv").is_dir():
         problems.append("The proxy's dependencies are not installed: (cd router && uv sync --extra proxy --extra s3)")
     for part in parts:
@@ -862,11 +1063,20 @@ def run(part: str, arch: Optional[str]) -> None:
     as_arch = (lambda cmd: ["/usr/bin/arch", f"-{arch}", shutil.which(cmd[0]) or cmd[0]] + cmd[1:]) if arch else (lambda cmd: cmd)
     if part == "worker":
         env = dotenv()
+        # Its metrics feed the tool rows of `status`; .env may name another port, or 0 for none.
+        os.environ.setdefault("AMBIENT_WORKER_METRICS_PORT", str(worker_metrics_port(env)))
         wait_for({"Postgres": postgres_address(env), "Redis": redis_address(env)})
         migrated = subprocess.run(as_arch(["pnpm", "db:migrate"]))
         if migrated.returncode:
             # launchd starts it again in a few seconds.
             sys.exit(migrated.returncode)
+    if part == TUNNEL:
+        if not tunnel_url(dotenv()):
+            print("[service] AMBIENT_WEBHOOK_URL in .env names no ngrok domain; pnpm service stop tunnel removes this part", flush=True)
+            time.sleep(300)
+            sys.exit(1)
+        cmd = command(part)
+        os.execvp(cmd[0], cmd)
     cmd = as_arch(command(part))
     os.execvp(cmd[0], cmd)
 
@@ -875,7 +1085,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="pnpm service", description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", metavar="{start,status,logs,restart,stop,retry}")
     p = commands.add_parser("start", help="on, now and at every login")
-    p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (MENU,)) + " (default: all)")
+    p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (TUNNEL, MENU)) + " (default: all; the tunnel when .env sets AMBIENT_WEBHOOK_URL)")
     p.add_argument("--mode", choices=MODES, help="how the proxy reaches model providers (default: as before, else subscription)")
     p = commands.add_parser("status", help="what runs, whether it answers, what waits")
     p.add_argument("--json", action="store_true", help="for the menu bar item")
@@ -889,7 +1099,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("parts", nargs="*", metavar="part")
     commands.add_parser("retry", help="give the worker again what it set aside")
     p = commands.add_parser("run")
-    p.add_argument("part", choices=PARTS)
+    p.add_argument("part", choices=PARTS + (TUNNEL,))
     p.add_argument("--arch")
     args = parser.parse_args(argv)
 

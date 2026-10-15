@@ -45,7 +45,8 @@ export type TaskEventSource = "rule" | "summarizer" | "user" | "github";
 /** The tools a connection can be to. GitHub Issues is the third adapter of the same shape. */
 export type PmsTool = "jira" | "monday" | "github";
 /** The last three are GitHub's only: tokens come from the relay, and an owner can suspend or uninstall the app. */
-export type ConnectionState = "waiting_for_webhook" | "connected" | "credential_failed" | "paused" | "no_token" | "suspended" | "uninstalled";
+/** `choosing_site`: an authorization that reaches several Jira sites, waiting for the admin to pick one; nothing syncs until then. */
+export type ConnectionState = "choosing_site" | "waiting_for_webhook" | "connected" | "credential_failed" | "paused" | "no_token" | "suspended" | "uninstalled";
 export type ContainerState = "ok" | "unreachable";
 /** Pull links token tasks to work items people made and writes back a link; push also creates and updates items for them. */
 export type ContainerMode = "pull" | "push";
@@ -59,7 +60,7 @@ export type AssociationState = "linked" | "suggested" | "dismissed" | "removed";
  */
 export type AssociationMethod = "branch" | "commit" | "pr" | "prompt" | "suggestion" | "manual" | "push" | "create" | "closing_reference" | "linked_branch";
 /** How a repository came to be tied to a container: learned from references, matched by name, picked while linking by hand, or set by an admin. */
-export type TieSource = "inferred" | "name" | "picked" | "admin";
+export type TieSource = "inferred" | "name" | "picked" | "admin" | "created";
 /** A proposed tie waits for a team admin's click; only an active one narrows candidates or takes pushes. */
 export type TieState = "active" | "proposed";
 export type PullRequestState = "open" | "closed" | "merged";
@@ -72,13 +73,26 @@ export type GithubAccountSource = "saml" | "sign_in" | "admin";
 export type PmsEventOrigin = "webhook" | "poll";
 
 /** What push mode needs to create items in a container, chosen when it is switched on. */
+/** A connection's own settings, set in Settings → Integrations. */
+export interface ConnectionSettings {
+  /**
+   * Jira: a team-managed Kanban project for each repository, in push mode, tied to it (decided Oct 15,
+   * 2026). On since `since` for repositories mapped from then on; `includeExisting` covers the rest.
+   */
+  createProjects?: { since: string; includeExisting?: boolean };
+}
+
 export interface PushSettings {
+  /** When push mode was switched on (ISO time): only token tasks active after it are pushed. */
+  since?: string;
   /** Jira: the issue type, and a value for each field the project requires on create. */
   issueType?: string;
   requiredFields?: Record<string, unknown>;
   /** monday.com: the group new items go into. */
   groupId?: string;
-  /** The tool's status (a Jira status name or a monday.com label) for each of Ambiently's. */
+  /** monday.com: the long-text column the description goes into (its description mutation fails, stage 1). */
+  descriptionField?: string;
+  /** monday.com: the board's status label for each of Ambiently's statuses. Jira moves by status category instead. */
   statusMap?: Partial<Record<TaskStatus, string>>;
 }
 
@@ -87,10 +101,12 @@ export interface WorkItemWrite {
   tasks: number;
   tokens: number;
   cost: number;
-  /** Push mode's fields, when it wrote them. */
+  /** Push mode's fields, when it wrote them. `status` is Ambiently's status the item was moved to. */
   title?: string;
   description?: string;
   status?: string;
+  /** A status the tool's workflow refused: not tried again until the task's status changes. */
+  statusRefused?: string;
 }
 
 /** The evidence an association rests on: where a reference was found, or what a suggestion scored. */
@@ -212,6 +228,8 @@ export const teamRepo = pgTable(
     orgId: uuid("org_id").notNull().references(() => org.id),
     teamId: uuid("team_id").notNull().references(() => team.id),
     repo: text("repo").notNull(),
+    /** When the repository was mapped: a connection that creates projects for new repositories goes by it. */
+    createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.orgId, t.repo] })],
 );
@@ -666,6 +684,7 @@ export const pmsConnection = pgTable(
     lastEventAt: ts("last_event_at"),
     /** Where polling stopped, per tool. */
     pollCursor: jsonb("poll_cursor").$type<Record<string, unknown>>().notNull().default({}),
+    settings: jsonb("settings").$type<ConnectionSettings>().notNull().default({}),
     connectedBy: uuid("connected_by").references(() => user.id),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
@@ -696,6 +715,10 @@ export const pmsContainer = pgTable(
     state: text("state").$type<ContainerState>().notNull().default("ok"),
     mode: text("mode").$type<ContainerMode>().notNull().default("pull"),
     pushSettings: jsonb("push_settings").$type<PushSettings>().notNull().default({}),
+    /** The repository Ambiently created this project for, when it did: such a repository never gets another. */
+    createdForRepo: text("created_for_repo"),
+    /** The webhooks Ambiently made on this container (monday.com's, one per event), removed again on disconnect. A tool's webhook listing does not say who made each. */
+    webhookIds: jsonb("webhook_ids").$type<string[]>().notNull().default([]),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("pms_container_external").on(t.connectionId, t.externalId), index("pms_container_org").on(t.orgId)],

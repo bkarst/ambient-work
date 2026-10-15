@@ -60,7 +60,12 @@ async function freePrefix(tx: Tx, orgId: string, name: string): Promise<string> 
   const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
   const letters = (words[0] ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   const base = letters.slice(0, 3) || "PRJ";
-  const taken = new Set((await tx.select({ p: team.keyPrefix }).from(team).where(eq(team.orgId, orgId))).map((r) => r.p));
+  // Taken: every board's prefix, and every connected Jira project's key, since a prefix equal to a
+  // Jira key would make the same key name two tasks (spec/pms-integration.md, the key collision).
+  const taken = new Set([
+    ...(await tx.select({ p: team.keyPrefix }).from(team).where(eq(team.orgId, orgId))).map((r) => r.p),
+    ...(await tx.select({ k: pmsContainer.key }).from(pmsContainer).innerJoin(pmsConnection, eq(pmsConnection.id, pmsContainer.connectionId)).where(and(eq(pmsContainer.orgId, orgId), eq(pmsConnection.tool, "jira")))).map((r) => (r.k ?? "").toUpperCase()),
+  ]);
   const initials = words.map((w) => w[0].toUpperCase()).join("");
   const candidates = [base, ...(initials.length > 1 ? [initials] : [])];
   for (let n = 2; candidates.length < 50; n++) candidates.push(`${base}${n}`);

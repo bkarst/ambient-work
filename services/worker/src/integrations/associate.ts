@@ -33,6 +33,39 @@ const MAX_CANDIDATES = 30;
 /** How long a sweep holds a task. Longer than the engine's debounce, so new work during the step lands before the claim. */
 const CLAIM_MS = Math.max(5 * 60_000, ASSOCIATION_DEBOUNCE_MS + 60_000);
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * A work item Ambiently already holds, refreshed by the tool's webhooks or polling this recently,
+ * counts as confirmed: another task naming it links without asking the tool again (proposal).
+ */
+const KNOWN_FRESH_MS = DAY_MS;
+/** A reference the tool said is no work item is not asked about again for this long, per process. */
+const MISSING_MS = 60 * 60_000;
+/** Without a tool's own pacing, a container's open items are listed afresh after this long. */
+const OPEN_ITEMS_MS = 5 * 60_000;
+/** Bounds on the per-process memories below; past them, a memory starts over. */
+const MEMORY_LIMIT = 20_000;
+
+/**
+ * What the step remembers between runs, per process, so that a busy task, looked at again after
+ * each burst of work, does not cost the tool a call each time: references the tool said do not
+ * exist, each container's open items, and the summary each task's title candidates were last
+ * weighed against (they are weighed once per summary, spec § How an association gets made).
+ */
+const missing = new Map<string, number>();
+const openItems = new Map<string, { at: number; since: number; items: WorkItemRef[] }>();
+const weighed = new Map<string, string>();
+
+/** Tests: forget what the step remembers. */
+export function resetAssociationMemory(): void {
+  missing.clear();
+  openItems.clear();
+  weighed.clear();
+}
+
+function remember<K, V>(m: Map<K, V>, k: K, v: V): void {
+  if (m.size >= MEMORY_LIMIT) m.clear();
+  m.set(k, v);
+}
 
 type TaskRow = typeof task.$inferSelect;
 
@@ -164,7 +197,33 @@ export async function associateTask(db: Db, deps: IntegrationDeps, taskId: strin
   for (const c of connections) {
     const containers = containersOf.get(c.id)!;
     if (!containers.length) continue;
-    const refs = [...byRef.values()].filter((f) => f.ref.kind === c.tool);
+    let refs = [...byRef.values()].filter((f) => f.ref.kind === c.tool);
+    if (!refs.length) continue;
+    // Only what is new is asked about. A pair already decided stays as it is (propose), so its
+    // reference is skipped; a work item already held and recently refreshed links from what is held;
+    // a reference the tool lately said is nothing is not asked about again.
+    const upper = (r: string) => r.toUpperCase();
+    const known = await db
+      .select({ id: workItem.id, reference: workItem.reference, containerId: workItem.containerId, lastCheckedAt: workItem.lastCheckedAt, decided: taskWorkItem.id })
+      .from(workItem)
+      .leftJoin(taskWorkItem, and(eq(taskWorkItem.workItemId, workItem.id), eq(taskWorkItem.taskId, t.id)))
+      .where(and(eq(workItem.connectionId, c.id), isNull(workItem.deletedAt), inArray(sql`upper(${workItem.reference})`, refs.map((f) => upper(f.ref.reference)))));
+    const held = new Map(known.map((w) => [upper(w.reference), w]));
+    const fresh: { f: Found; w: (typeof known)[number] }[] = [];
+    refs = refs.filter((f) => {
+      const w = held.get(upper(f.ref.reference));
+      if (w?.decided) return false;
+      if (w && w.lastCheckedAt && now.getTime() - w.lastCheckedAt.getTime() < KNOWN_FRESH_MS && containers.some((k) => k.id === w.containerId)) {
+        fresh.push({ f, w });
+        return false;
+      }
+      return (missing.get(`${c.id}:${upper(f.ref.reference)}`) ?? 0) <= now.getTime();
+    });
+    for (const { f, w } of fresh) {
+      const outcome = await db.transaction((tx) => propose(tx, proposalFor(t.id, w.id, f, linkState(c, f, tied.has(w.containerId))), now));
+      if (outcome === "linked") result.linked++;
+      else if (outcome === "suggested") result.suggested++;
+    }
     if (!refs.length) continue;
     let items: WorkItemRef[];
     let adapter: Adapter;
@@ -179,6 +238,8 @@ export async function associateTask(db: Db, deps: IntegrationDeps, taskId: strin
       console.error(`[integrations] ${c.tool} ${c.name} while confirming references:`, err instanceof Error ? err.message : err);
       continue;
     }
+    const answered = new Set(items.map((i) => upper(i.reference)));
+    for (const f of refs) if (!answered.has(upper(f.ref.reference))) remember(missing, `${c.id}:${upper(f.ref.reference)}`, now.getTime() + MISSING_MS);
     for (const item of items) {
       const f = refs.find((x) => x.ref.reference.toUpperCase() === item.reference.toUpperCase());
       const k = containers.find((x) => x.externalId === item.containerExternalId);
@@ -193,22 +254,37 @@ export async function associateTask(db: Db, deps: IntegrationDeps, taskId: strin
     }
   }
 
-  // 2. Title candidates, from tied containers only, when nothing explicit linked the task.
-  if (deps.model && tied.size && !(await hasLink(db, t.id))) {
+  // 2. Title candidates, from tied containers only, when nothing explicit linked the task: once per summary.
+  const summary = `${t.lastSummarizedAt?.getTime() ?? 0}:${t.title}`;
+  if (deps.model && tied.size && weighed.get(t.id) !== summary && !(await hasLink(db, t.id))) {
     const [o] = await db.select({ killSwitch: org.killSwitch, model: org.summarizerModel }).from(org).where(eq(org.id, t.orgId));
     if (o && !o.killSwitch) {
       const candidates: { c: ConnectionRow; k: ContainerRow; item: WorkItemRef }[] = [];
+      const since = t.createdAt.getTime() - CANDIDATE_WINDOW_MS;
+      let listed = true;
       for (const c of connections) {
         for (const k of containersOf.get(c.id)!.filter((x) => tied.has(x.id))) {
           try {
             const adapter = await adapterFor(db, c, deps);
-            const open = await callTool(db, c, () => adapter.openWorkItems({ ...containerRefs([k])[0] }, new Date(t.createdAt.getTime() - CANDIDATE_WINDOW_MS)));
-            for (const item of open) candidates.push({ c, k, item });
+            // A listing made lately, reaching back at least as far, serves this task too. Each reaches
+            // back far enough for any task begun in the last day, so tasks taken in any order share it.
+            const kept = openItems.get(k.id);
+            const reuse = kept && kept.since <= since && now.getTime() - kept.at < (adapter.pacing?.().openItemsMs ?? OPEN_ITEMS_MS);
+            let open: WorkItemRef[];
+            if (reuse) open = kept.items;
+            else {
+              const reach = Math.min(since, now.getTime() - DAY_MS - CANDIDATE_WINDOW_MS);
+              open = await callTool(db, c, () => adapter.openWorkItems({ ...containerRefs([k])[0] }, new Date(reach)));
+              remember(openItems, k.id, { at: now.getTime(), since: reach, items: open });
+            }
+            for (const item of open) if (!item.updatedAt || item.updatedAt.getTime() >= since) candidates.push({ c, k, item });
           } catch (err) {
+            listed = false;
             console.error(`[integrations] ${c.tool} ${c.name} while listing open items:`, err instanceof Error ? err.message : err);
           }
         }
       }
+      if (listed) remember(weighed, t.id, summary);
       const pick = candidates.length ? await closestTitle(deps.model, o.model || deps.model.model, t, candidates.slice(0, MAX_CANDIDATES).map((x) => x.item)) : null;
       if (pick) {
         const chosen = candidates[pick.index];

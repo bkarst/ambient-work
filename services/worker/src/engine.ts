@@ -30,6 +30,7 @@ import { sameTaskHint, type SameTaskHint } from "./same-task";
 import { assignTask } from "./segmentation";
 import { extractSignals, type Extraction } from "./signals";
 import { storable } from "./storable";
+import { scheduleTaskLinks } from "./integrations/associations";
 import { notifyTask, refreshStatus, rollupTask } from "./tasks";
 import { responseText, type Transcript } from "./transcript";
 import { advance, newTurnPrompt, type Advance } from "./turns";
@@ -356,6 +357,7 @@ export async function updateTask(tx: Tx, s: SessionRow, at: Date, current: TaskR
 
   const statusChanged = found.signals.length > 0 && (await refreshStatus(tx, current.id, "rule", { at })) !== null;
   await rollupTask(tx, current.id, at);
+  await scheduleTaskLinks(tx, current.id, at);
 
   const earliest = current.lastSummarizedAt ? current.lastSummarizedAt.getTime() + SUMMARY_MIN_INTERVAL_MS : 0;
   const due = statusChanged ? at : new Date(Math.max(at.getTime() + SUMMARY_DEBOUNCE_MS, earliest));

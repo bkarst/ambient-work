@@ -1,0 +1,16 @@
+# The webhook tunnel's traffic policy. pnpm service runs `ngrok http 4100` with it when .env sets
+# AMBIENT_WEBHOOK_URL to an ngrok domain (deploy/ambiently, the tunnel part). Only a tool's webhook
+# delivery, POST /api/v1/integrations/<connection id>, reaches the dashboard; every other request is
+# answered at ngrok's edge with a 404 and never reaches this Mac. The dashboard's sign-in is a
+# development stub, so nothing else of it may face the internet.
+on_http_request:
+  - expressions:
+      - "!(req.method == 'POST' && req.url.path.matches('^/api/v1/integrations/[0-9a-fA-F-]{36}$'))"
+    actions:
+      - type: custom-response
+        config:
+          status_code: 404
+          headers:
+            content-type: text/plain
+            x-ambiently-tunnel: "refused"
+          body: "Not found"

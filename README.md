@@ -114,12 +114,34 @@ architecture node runs as in your shell (x86_64 in a terminal under Rosetta), so
 same tools and native modules; run it again after changing either. macOS reports the agents as
 background items the first time, under System Settings, General, Login Items & Extensions.
 
+People connect Jira and monday.com in Settings → Integrations through Ambiently's OAuth apps, as an
+org admin: "Connect Jira" or "Connect monday.com" sends them to the tool's consent screen and back.
+Each app is registered once (Atlassian's Developer Console, monday.com's Developer Center) with
+`http://localhost:4100/api/v1/integrations/oauth/<jira|monday>/callback` as its callback URL, and its
+client ID and secret go in `.env` as `AMBIENT_JIRA_CLIENT_ID`/`AMBIENT_JIRA_CLIENT_SECRET` and
+`AMBIENT_MONDAY_CLIENT_ID`/`AMBIENT_MONDAY_CLIENT_SECRET`, which the dashboard and the worker both read.
+`spec/pms-integration.md` lists the scopes each app needs. Each connection can also give every
+repository a Jira project or monday.com board of its own, in push mode ("A project for each
+repository" on that page); on Jira that needs the person who connected it to be a Jira administrator.
+
+Jira and monday.com reach the local dashboard's webhook route through an ngrok tunnel. Set
+`AMBIENT_WEBHOOK_URL` in `.env` to your ngrok account's domain (`https://<name>.ngrok-free.dev`, shown
+at dashboard.ngrok.com), have run `ngrok config add-authtoken` once, and `pnpm service start` adds a
+`tunnel` part that runs at login like the rest. Its policy (`deploy/ngrok-webhooks.yml`) lets through
+only `POST /api/v1/integrations/<connection>`; every other request is refused at ngrok's edge, since
+the dashboard's sign-in is a development stub. Connecting a monday.com board registers its webhooks at
+that address, and connecting Jira shows it for the admin webhook. While the Mac sleeps deliveries are
+missed, and polling brings those changes in later.
+
 `start` also puts an icon in the menu bar, built on the spot from `deploy/menu-bar.swift` (it needs
 the Xcode Command Line Tools). Its menu opens the dashboard, shows each part's state from
 `pnpm service status --json`, and restarts the services or opens their logs. The icon turns into a
 warning, and a notification says what is wrong, while something is down or work stops reaching the
 dashboard: Claude Code hook events stuck on this machine, the forwarder failing, or anything the
-worker set aside after five failed tries. `pnpm service stop menu` removes just the icon, and
+worker set aside after five failed tries. Each connected Jira or monday.com gets a row too, read from
+the worker's metrics (which the service serves on :9465 unless `.env` names another
+`AMBIENT_WORKER_METRICS_PORT`): red while a credential fails, an event was set aside, webhooks have
+gone silent while polling still finds changes, or monday.com's calls for the day are spent. `pnpm service stop menu` removes just the icon, and
 `pnpm service start menu` brings it back.
 
 ## Run it as a service
@@ -143,7 +165,7 @@ By default the proxy forwards each person's own Claude or ChatGPT plan sign-in. 
 ```sh
 docker compose -f compose.yaml -f compose.api.yaml up --build    # provider API keys from .env instead
 docker compose -f compose.yaml -f compose.stub.yaml up --build   # a stub provider and the dev seed; nothing is billed
-deploy/smoke.sh                                                  # with the stub: sends a call through and checks it was tracked
+deploy/smoke.sh                                                  # with the stub: a call is tracked, and a session naming a Jira issue is linked in the fake Jira
 docker compose --profile monitoring up                           # adds Prometheus on :9090 with the alert rules
 ```
 
@@ -180,9 +202,10 @@ In development the enrollment token is `sk-dev-enroll` and the proxy has to run 
 | Where | Turn it on | What it reports |
 | --- | --- | --- |
 | Callback, inside the proxy | `AMBIENT_CALLBACK_METRICS_PORT=9464` | Records enqueued, written, buffered, dropped and failed; secrets masked; bodies withheld; whether the LiteLLM release is a supported one |
-| Worker | `AMBIENT_WORKER_METRICS_PORT=9465` | Calls by outcome; how many records are waiting and how old the oldest is; dead letters; summarizer requests, latency, tokens and cost; routed and overhead cost; the kill switch |
+| Worker | `AMBIENT_WORKER_METRICS_PORT=9465` | Calls by outcome; how many records are waiting and how old the oldest is; dead letters; summarizer requests, latency, tokens and cost; routed and overhead cost; the kill switch; Jira and monday.com connections by state, calls to them, their events, links made and written, and what is left of their budget |
 
-Both serve `/metrics` in the Prometheus text format. `deploy/prometheus/alerts.yml` holds the alerts.
+Both serve `/metrics` in the Prometheus text format. `deploy/prometheus/alerts.yml` holds the alerts,
+and `promtool test rules alerts.test.yml` in that directory checks the integration alerts fire when they should.
 
 ### Kill switch
 

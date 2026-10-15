@@ -57,12 +57,13 @@ const str = (v: unknown): string | null => (typeof v === "string" && v ? v : nul
 
 /**
  * Checks a delivery against the connection's secrets and turns it into normalized events.
+ * @param appSecret the client secret of Ambiently's Jira app, which signs the deliveries of the webhooks the app registered
  * @throws DeliveryRefused when the signature or secret does not match, or the body is not what the tool sends
  */
-export function checkDelivery(tool: PmsTool, delivery: Delivery, secrets: string[]): CheckedDelivery {
+export function checkDelivery(tool: PmsTool, delivery: Delivery, secrets: string[], appSecret?: string | null, now = new Date()): CheckedDelivery {
   switch (tool) {
     case "jira":
-      return jira(delivery, secrets);
+      return jira(delivery, secrets, appSecret ?? null, now);
     case "monday":
       return monday(delivery, secrets);
     case "github":
@@ -70,13 +71,43 @@ export function checkDelivery(tool: PmsTool, delivery: Delivery, secrets: string
   }
 }
 
-// Jira Cloud admin webhooks sign with HMAC SHA-256 in X-Hub-Signature as "sha256=<hex>", and carry
-// X-Atlassian-Webhook-Identifier, the same across retries (Jira Cloud webhooks documentation).
-function jira(d: Delivery, secrets: string[]): CheckedDelivery {
-  if (!signedWith(d, "x-hub-signature", "sha256=", secrets)) throw new DeliveryRefused("X-Hub-Signature does not match");
+// The webhook Ambiently's app registers is delivered with a JWT in Authorization, signed with the
+// app's client secret ("secured by bearer authentication"). An admin webhook, made by hand where the
+// app could not register one, signs with HMAC SHA-256 in X-Hub-Signature as "sha256=<hex>" instead.
+// Both carry X-Atlassian-Webhook-Identifier, the same across retries (Jira Cloud webhooks documentation).
+function jira(d: Delivery, secrets: string[], appSecret: string | null, now: Date): CheckedDelivery {
+  const bearer = /^(?:Bearer|JWT)\s+(\S+)$/i.exec(d.headers.authorization ?? "")?.[1];
+  if (bearer) {
+    if (!appSecret || !verifyJwt(bearer, appSecret, now)) throw new DeliveryRefused("The webhook's token is not signed by Ambiently's Jira app");
+  } else if (!signedWith(d, "x-hub-signature", "sha256=", secrets)) {
+    throw new DeliveryRefused("X-Hub-Signature does not match");
+  }
   const body = parse(d.rawBody);
   const deliveryId = d.headers["x-atlassian-webhook-identifier"] ?? `jira:${str(body.timestamp) ?? d.rawBody.length}:${str(obj(body.issue).key) ?? ""}`;
   return { deliveryId, events: jiraEvents(body) };
+}
+
+/**
+ * An HS256 JWT signed with `secret`, unexpired. Jira's documentation names neither the algorithm nor
+ * the claims of a delivery's token; HS256 is what a token "signed with the app's client secret" means
+ * for a shared secret, and an `exp`, when present, is honored with a minute's leeway.
+ */
+export function verifyJwt(token: string, secret: string, now = new Date()): boolean {
+  const [head, body, signature] = token.split(".");
+  if (!head || !body || !signature) return false;
+  let header: { alg?: string };
+  let claims: { exp?: unknown };
+  try {
+    header = JSON.parse(Buffer.from(head, "base64url").toString("utf8"));
+    claims = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (header.alg !== "HS256") return false;
+  const expected = Buffer.from(createHmac("sha256", secret).update(`${head}.${body}`).digest("base64url"));
+  const given = Buffer.from(signature);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return false;
+  return typeof claims.exp !== "number" || claims.exp * 1000 > now.getTime() - 60_000;
 }
 
 /** Jira's status categories: `new`, `indeterminate`, `done` (the statusCategory key on an issue's status field). */

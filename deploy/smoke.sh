@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Checks a running Compose stack end to end: one model call through the proxy has to come out of
-# the worker as a processed call, and the kill switch has to stop the next one from being parsed.
+# the worker as a processed call, the kill switch has to stop the next one from being parsed, and a
+# session on a branch naming a Jira issue has to be linked to it and its link written, in the fake Jira
+# the stub stack connects.
 # Start the stack on the stub provider first, so nothing is billed:
 #   docker compose -f compose.yaml -f compose.stub.yaml up --build --detach
 set -euo pipefail
@@ -16,7 +18,7 @@ wait_for() {
 }
 metric() { curl -fsS "$1" | grep -E "^$2 " | awk '{print $2}'; }
 wait_metric() {
-  for _ in $(seq 1 45); do [ "$(metric "$1" "$2" || true)" = "$3" ] && return 0; sleep 2; done
+  for _ in $(seq 1 "${4:-45}"); do [ "$(metric "$1" "$2" || true)" = "$3" ] && return 0; sleep 2; done
   echo "expected $2 to reach $3; it is '$(metric "$1" "$2" || true)'" >&2
   return 1
 }
@@ -42,6 +44,14 @@ wait_metric http://127.0.0.1:9465/metrics 'ambient_worker_calls_total\{result="p
 wait_metric http://127.0.0.1:9465/metrics ambient_kill_switch_orgs 1
 "${compose[@]}" exec -T worker pnpm kill-switch off
 echo "ok: the kill switch recorded a call without parsing it"
+
+# The association step looks at a task once its work settles (half a minute), and the link is written
+# on its debounce (three minutes), so the second wait is long.
+"${compose[@]}" exec -T worker pnpm replay jiraKeyCollision
+wait_metric http://127.0.0.1:9465/metrics 'ambient_associations_total\{tool="jira",method="branch",outcome="linked"\}' 1 60
+echo "ok: a session on a branch naming PAY-1 was linked to the fake Jira's PAY-1, not to Ambiently's"
+wait_metric http://127.0.0.1:9465/metrics 'ambient_pms_link_writes_total\{tool="jira",outcome="ok"\}' 1 180
+echo "ok: the link was written into the fake Jira"
 
 wait_for "$web/board"
 echo "ok: the dashboard answers"

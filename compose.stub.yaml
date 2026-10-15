@@ -1,7 +1,8 @@
 # A stand-in model provider, so the stack runs end to end with no provider key and nothing billed:
 #   docker compose -f compose.yaml -f compose.stub.yaml up --build
 # It also loads the development seed (the Acme org and three people), which the fixed development
-# keys and deploy/smoke.sh expect, so the first-run steps in the dashboard are already done.
+# keys and deploy/smoke.sh expect, so the first-run steps in the dashboard are already done. Jira,
+# monday.com and GitHub are in-process fakes (AMBIENT_PMS_FAKE), with the fake Jira connected.
 services:
   stub:
     build:
@@ -13,6 +14,16 @@ services:
 
   migrate:
     command: ["sh", "-c", "pnpm db:migrate && pnpm db:seed"]
+    environment:
+      AMBIENT_PMS_FAKE: "1"
+
+  worker:
+    environment:
+      AMBIENT_PMS_FAKE: "1"
+
+  web:
+    environment:
+      AMBIENT_PMS_FAKE: "1"
 
   proxy:
     command: ["litellm", "--config", "config.dev.yaml", "--port", "4000"]

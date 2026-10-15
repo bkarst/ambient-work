@@ -5,7 +5,7 @@
 // the sender waits. Built the way hook events are (lib/hooks.ts).
 import "server-only";
 import { org, pmsConnection } from "@ambiently/db";
-import { checkDelivery, DeliveryRefused, enqueueEvents, FakeRegistry, heardFrom, seedFakes, webhookSecrets, type IntegrationDeps } from "@ambiently/worker/integrations";
+import { checkDelivery, DeliveryRefused, enqueueEvents, FakeRegistry, heardFrom, seedFakes, webhookSecrets, type IntegrationDeps, type OAuthApps, type OAuthTool } from "@ambiently/worker/integrations";
 import { WrappedKeyRing, type KeyRing } from "@ambiently/worker/payload-crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
@@ -15,6 +15,17 @@ const globalForKeys = globalThis as unknown as { ambientKeys?: KeyRing | null; a
 /** Where this dashboard is reached from outside: the links written into the tools, and the webhook URLs shown to admins. */
 export function dashboardUrl(): string {
   return (process.env.AMBIENT_DASHBOARD_URL || "http://localhost:4100").replace(/\/+$/, "");
+}
+
+/**
+ * Where a connection's tool delivers its webhooks. AMBIENT_WEBHOOK_URL when the tools must reach
+ * the dashboard at another address than people do (in development, the tunnel `pnpm service` runs,
+ * which lets through only these deliveries); otherwise the dashboard's own. The links written into
+ * the tools keep pointing at the dashboard.
+ */
+export function webhookUrl(connectionId: string): string {
+  const base = (process.env.AMBIENT_WEBHOOK_URL || dashboardUrl()).replace(/\/+$/, "");
+  return `${base}/api/v1/integrations/${connectionId}`;
 }
 
 /**
@@ -38,7 +49,25 @@ export function resetFakes(): FakeRegistry | null {
 
 /** What the integration code needs from this process. */
 export function integrationDeps(): IntegrationDeps {
-  return { keys: keyRing(), fakes: fakes(), dashboardUrl: dashboardUrl() };
+  return { keys: keyRing(), fakes: fakes(), dashboardUrl: dashboardUrl(), webhookBaseUrl: process.env.AMBIENT_WEBHOOK_URL || null, oauth: oauthApps() };
+}
+
+/**
+ * Ambiently's OAuth apps for Jira and monday.com (spec/pms-integration.md § Connecting a Jira site,
+ * § Connecting a monday.com account), as .env configures them. A tool without one cannot be
+ * connected from this dashboard. The worker reads the same settings to refresh the tokens.
+ */
+export function oauthApps(): OAuthApps {
+  const app = (id?: string, secret?: string) => (id?.trim() && secret?.trim() ? { clientId: id.trim(), clientSecret: secret.trim() } : null);
+  return {
+    jira: app(process.env.AMBIENT_JIRA_CLIENT_ID, process.env.AMBIENT_JIRA_CLIENT_SECRET),
+    monday: app(process.env.AMBIENT_MONDAY_CLIENT_ID, process.env.AMBIENT_MONDAY_CLIENT_SECRET),
+  };
+}
+
+/** Where the tool sends the admin's browser back after authorizing: each app's registered callback (redirect) URL. */
+export function oauthRedirectUri(tool: OAuthTool): string {
+  return `${dashboardUrl()}/api/v1/integrations/oauth/${tool}/callback`;
 }
 
 /** The per-org keys credentials and secrets are sealed with, from the same master key the worker uses. Null without one: secrets are then stored marked plain. */
@@ -59,7 +88,8 @@ export async function receiveDelivery(connectionId: string, request: Request, no
   request.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
   let checked;
   try {
-    checked = checkDelivery(c.tool, { headers, url: new URL(request.url), rawBody }, await webhookSecrets(keyRing(), c, now));
+    // A delivery from the webhook Jira's app registered is signed with the app's client secret.
+    checked = checkDelivery(c.tool, { headers, url: new URL(request.url), rawBody }, await webhookSecrets(keyRing(), c, now), oauthApps().jira?.clientSecret, now);
   } catch (err) {
     if (err instanceof DeliveryRefused) return Response.json({ error: err.message }, { status: 401 });
     return Response.json({ error: "Invalid delivery" }, { status: 400 });

@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 import type { FormState } from "@/components/settings-form";
-import { connectTool, disconnectTool, rotateCredential, rotateWebhookSecret, setContainers, tieRepo, untieRepo } from "@/lib/integration-mutations";
+import { chooseSite, clearPushLock, disconnectTool, includeExistingRepos, OAUTH_COOKIE, setContainerCreation, rotateWebhookSecret, setContainers, setPushTarget, startOAuth, switchToPull, switchToPush, tieRepo, untieRepo, writePending, type OAuthPending } from "@/lib/integration-mutations";
 import { unlinkTaskWorkItem } from "@/lib/mutations";
 import { addRepo, attribute, createPerson, createRouterKey, createTeam, removeMember, removeRepo, revokeHookToken, revokeRouterKey, setMember, SettingsError, updatePerson, updateTeam } from "@/lib/settings-mutations";
 import { AccessError, getViewer, type Viewer } from "@/lib/viewer";
@@ -131,22 +132,29 @@ export async function attributeAction(who: Unknown, _prev: FormState, form: Form
  * tool's webhook; the connection then appears on the page with a link to pick its projects or boards.
  * monday.com's webhooks are made by Ambiently, so it goes straight to picking.
  */
-export async function connectToolAction(_prev: FormState, form: FormData): Promise<FormState> {
-  let connected: Awaited<ReturnType<typeof connectTool>> | null = null;
+/**
+ * Connect (or, with a connection id, reconnect) Jira or monday.com: sends the admin's browser to the
+ * tool's consent screen for Ambiently's app, remembering the request in an HttpOnly cookie that the
+ * callback (app/api/v1/integrations/oauth/[tool]/callback) checks.
+ */
+export async function connectWithOAuthAction(_prev: FormState, form: FormData): Promise<FormState> {
+  let started: { url: string; pending: OAuthPending } | null = null;
   const state = await run(async (v) => {
-    connected = await connectTool(v, { tool: text(form, "tool") as "jira" | "monday" | "github", name: text(form, "name"), credential: text(form, "credential") });
+    started = await startOAuth(v, { tool: text(form, "tool") as "jira" | "monday", site: text(form, "site") || undefined, connectionId: text(form, "connectionId") || undefined });
   });
-  const out = connected as Awaited<ReturnType<typeof connectTool>> | null;
+  const out = started as { url: string; pending: OAuthPending } | null;
   if (!state.ok || !out) return state;
-  if (!out.webhook) redirect(`/settings/integrations?pick=${out.connectionId}`);
-  return {
-    ok: true,
-    message: "Connected. Copy the webhook's URL and secret now: the secret is not shown again. Then pick what to connect below.",
-    secret: `URL:    ${out.webhook.url}\nSecret: ${out.webhook.secret}`,
-  };
+  (await cookies()).set(OAUTH_COOKIE, writePending(out.pending), { httpOnly: true, sameSite: "lax", path: "/", maxAge: 600 });
+  redirect(out.url);
 }
 
-/** The picked projects or boards, with monday.com's column choices as `status:<externalId>` and the like. */
+/** The Jira site to connect, when the authorization reaches several; then on to its projects. */
+export async function chooseSiteAction(connectionId: string, siteId: string): Promise<FormState> {
+  const state = await run(async (v) => chooseSite(v, connectionId, siteId));
+  if (state.ok) redirect(`/settings/integrations?pick=${connectionId}`);
+  return state;
+}
+
 export async function setContainersAction(connectionId: string, _prev: FormState, form: FormData): Promise<FormState> {
   const picked = form.getAll("container").map(String);
   const state = await run(async (v) => {
@@ -163,13 +171,6 @@ export async function setContainersAction(connectionId: string, _prev: FormState
   });
   if (state.ok) redirect("/settings/integrations");
   return state;
-}
-
-export async function rotateCredentialAction(connectionId: string, _prev: FormState, form: FormData): Promise<FormState> {
-  return run(async (v) => {
-    await rotateCredential(v, { connectionId, credential: text(form, "credential") });
-    return "The new credential works and is in place";
-  });
 }
 
 export async function rotateSecretAction(connectionId: string): Promise<FormState> {
@@ -213,5 +214,67 @@ export async function reviewUnlinkAction(taskKey: string, workItemId: string): P
   return run(async (v) => {
     await unlinkTaskWorkItem(v, taskKey, { workItemId, reason: "wrong_item" });
     return "Removed";
+  });
+}
+
+/** Switch a project or board to push mode, with what the form says creating there needs. */
+export async function switchToPushAction(containerId: string, _prev: FormState, form: FormData): Promise<FormState> {
+  const prefixed = (prefix: string) => Object.fromEntries([...form.keys()].filter((k) => k.startsWith(prefix)).map((k) => [k.slice(prefix.length), text(form, k)]));
+  const state = await run(async (v) => {
+    const out = await switchToPush(v, {
+      containerId,
+      issueType: text(form, "issueType") || undefined,
+      requiredFields: prefixed("required:"),
+      groupId: text(form, "groupId") || undefined,
+      descriptionField: text(form, "descriptionField") || undefined,
+      statusMap: form.has("statusMapShown") ? prefixed("status:") : undefined,
+      acknowledged: (form.get("acknowledged") === "on") as true,
+    });
+    return `Push mode is on${out.targets ? ` for ${out.targets} ${out.targets === 1 ? "repository" : "repositories"}` : ""}`;
+  });
+  if (state.ok) redirect("/settings/integrations");
+  return state;
+}
+
+export async function switchToPullAction(containerId: string): Promise<FormState> {
+  return run(async (v) => {
+    await switchToPull(v, containerId);
+    return "Back to pull mode";
+  });
+}
+
+export async function setPushTargetAction(teamId: string, repo: string, containerId: string): Promise<FormState> {
+  return run(async (v) => {
+    await setPushTarget(v, teamId, repo, containerId);
+    return "Push target set";
+  });
+}
+
+export async function clearPushLockAction(workItemId: string, field: string): Promise<FormState> {
+  return run(async (v) => {
+    await clearPushLock(v, workItemId, field);
+    return "Ambiently writes it again at the next refresh";
+  });
+}
+
+/** Turn on a project (Jira) or board (monday.com) for each new repository, in push mode. */
+export async function createContainersOnAction(connectionId: string, _prev: FormState, form: FormData): Promise<FormState> {
+  return run(async (v) => {
+    await setContainerCreation(v, { connectionId, on: true, acknowledged: form.get("acknowledged") === "on" });
+    return "On: each new repository gets its own, in push mode";
+  });
+}
+
+export async function createContainersOffAction(connectionId: string): Promise<FormState> {
+  return run(async (v) => {
+    await setContainerCreation(v, { connectionId, on: false });
+    return "Off";
+  });
+}
+
+export async function includeExistingReposAction(connectionId: string): Promise<FormState> {
+  return run(async (v) => {
+    await includeExistingRepos(v, connectionId);
+    return "The repositories that have none get theirs over the next few minutes";
   });
 }

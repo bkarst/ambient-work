@@ -5,7 +5,7 @@ import { Redis } from "ioredis";
 import { loadConfig } from "./config";
 import { GROUP, runConsumer } from "./consumer";
 import { processHookEvents, type DroppedHookEvents } from "./hooks";
-import { FakeRegistry, pollConnections, processToolEvents, seedFakes, sweepAssociations, sweepLinkWrites, type DroppedToolEvent, type IntegrationDeps } from "./integrations";
+import { FakeRegistry, pollConnections, processToolEvents, refreshToolWebhooks, seedFakes, sweepCreatedContainers, sweepPush, sweepAssociations, sweepLinkWrites, type DroppedToolEvent, type IntegrationDeps } from "./integrations";
 import { collectDatabase, collectQueue, metrics, serveMetrics } from "./metrics";
 import { payloadStorage } from "./payload-vault";
 import { Prices } from "./pricing";
@@ -48,13 +48,18 @@ if (!drain) {
   const fakes = config.pmsFake ? new FakeRegistry() : null;
   if (fakes) seedFakes(fakes);
   const integrations: IntegrationDeps = {
-    keys: storage.keys, fakes, model, dashboardUrl: config.dashboardUrl,
+    keys: storage.keys, fakes, model, dashboardUrl: config.dashboardUrl, webhookBaseUrl: config.webhookUrl, oauth: config.oauth,
     setAside: (note: DroppedToolEvent) => notes.xadd(`${config.stream}:dead`, "*", "pms", JSON.stringify({ ...note, at: new Date().toISOString() })),
   };
   every(2000, "tool-events", () => processToolEvents(db, integrations));
   every(10_000, "associations", () => sweepAssociations(db, integrations));
   every(30_000, "link-writes", () => sweepLinkWrites(db, integrations));
+  // Push mode: items for settled tasks with none, after the association step has looked (integrations/push.ts).
+  every(30_000, "push", () => sweepPush(db, integrations));
   every(5 * 60_000, "polling", () => pollConnections(db, integrations), true);
+  every(24 * 60 * 60_000, "webhook-refresh", () => refreshToolWebhooks(db, integrations), true);
+  // A Jira project or monday.com board for each repository, where a connection asks for it (integrations/created.ts).
+  every(60_000, "created-containers", () => sweepCreatedContainers(db, integrations), true);
 
   // Every step of retention deletes what is already past its date, so several workers doing it at once is harmless.
   every(60 * 60_000, "retention", async () => {

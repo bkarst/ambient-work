@@ -14,6 +14,7 @@ import { sweepLinkWrites, writeLink } from "../src/integrations/links";
 import type { DroppedToolEvent, IntegrationDeps } from "../src/integrations/deps";
 import { jiraKeyCollision } from "../src/replay/scenarios";
 import { bash, ClaudeCodeSim, edit } from "../src/replay/sim";
+import { collectDatabase, renderMetrics, reportBudget } from "../src/metrics";
 import { sweepRetention } from "../src/retention";
 import { connectTool, replay, seededOrg, stubModel, taskByKey, useDatabase } from "./db";
 
@@ -257,6 +258,44 @@ describe("changes from the tool", () => {
     expect(await sweepLinkWrites(db, deps, later(60))).toMatchObject({ written: 1 });
   });
 
+  it("applies a polled change a moment newer than the webhook's copy without counting it missed, and counts one no webhook brought", async () => {
+    const { connectionId } = await connectMonday();
+    const [c] = await db.select().from(pmsConnection).where(eq(pmsConnection.id, connectionId));
+    const missed = () => Number(/ambient_pms_events_total\{tool="monday",outcome="missed_by_webhook"\} (\d+)/.exec(renderMetrics())?.[1] ?? 0);
+    const at = new Date("2026-10-15T11:20:46.952Z");
+    const item = (title: string, updatedAt: Date): NormalizedEvent => ({ kind: "work_item_changed", containerExternalId: "4471235", actor: null, changedFields: [], item: { externalId: "4471235001", reference: "4471235001", url: "https://view.monday.com/4471235/pulses/4471235001", title, statusCategory: "open", statusLabel: null, assignees: [], updatedAt } });
+    await deliver(connectionId, [item("Order history", at)]);
+    const before = missed();
+    const poll = async (e: NormalizedEvent) => {
+      await db.transaction((tx) => enqueueEvents(tx, c, [e], "poll", new Date()));
+      return processToolEvents(db, deps);
+    };
+    // monday.com's whole-second update time, a moment after the webhook's trigger time: the same change.
+    await poll(item("Order history", new Date("2026-10-15T11:20:47Z")));
+    expect(missed()).toBe(before);
+    // Ten minutes later, and no webhook brought it.
+    await poll(item("Order history, paginated", new Date("2026-10-15T11:30:47Z")));
+    expect(missed()).toBe(before + 1);
+    expect((await db.select().from(workItem))[0].title).toBe("Order history, paginated");
+  });
+
+  it("reports connection states as they are now, and a tool's budget only where it is known", async () => {
+    const { connectionId } = await connectJira();
+    await db.update(pmsConnection).set({ state: "credential_failed" }).where(eq(pmsConnection.id, connectionId));
+    await collectDatabase(db);
+    expect(renderMetrics()).toContain('ambient_pms_connections{tool="jira",state="credential_failed"} 1');
+    // Once the credential works again, the failing state is gone, not left at its last count.
+    await db.update(pmsConnection).set({ state: "connected" }).where(eq(pmsConnection.id, connectionId));
+    await collectDatabase(db);
+    expect(renderMetrics()).not.toContain('state="credential_failed"');
+    expect(renderMetrics()).toContain('ambient_pms_connections{tool="jira",state="connected"} 1');
+    reportBudget("monday", { remaining: 640, limit: 1000 });
+    reportBudget("github", { remaining: null, limit: null });
+    expect(renderMetrics()).toContain('ambient_pms_budget_remaining{tool="monday"} 640');
+    expect(renderMetrics()).toContain('ambient_pms_budget_limit{tool="monday"} 1000');
+    expect(renderMetrics()).not.toContain('tool="github"');
+  });
+
   it("drops deliveries and calls nothing under the kill switch", async () => {
     const { connectionId } = await connectJira();
     const jira = fakes.get("jira");
@@ -323,6 +362,106 @@ describe("work that lands while a sweep holds an item", () => {
     await replay(db, records.slice(3));
     const [after] = await db.select({ due: task.associationDueAt }).from(task).where(eq(task.id, t.id));
     expect(after.due!.getTime()).toBeLessThan(claim.getTime());
+  });
+});
+
+describe("spending the tool's budget", () => {
+  /** A session in the storefront repository whose pull request title names `reference`. */
+  function storefront(sessionId: string, branch: string, reference: string) {
+    const s = new ClaudeCodeSim({ sessionId, litellmUserId: "user-sam", litellmTeamId: "team-web", cwd: STORE, branch });
+    s.prompt("Paginate the order history list and open a PR.")
+      .agent("", [bash("git remote -v", "origin\tgit@github.com:acme/storefront.git (fetch)\norigin\tgit@github.com:acme/storefront.git (push)"), edit("src/account/OrderHistory.tsx")])
+      .agent("", [bash(`gh pr create --title "Order history pagination (${reference})" --body "Pages of 20."`, "https://github.com/acme/storefront/pull/482")])
+      .agent("Opened.");
+    return s.records;
+  }
+
+  it("refreshes a work item's link after new work on its linked task, spaced as the tool asks, without asking about the reference again", async () => {
+    await connectJira();
+    const jira = fakes.get("jira");
+    jira.put({ externalId: "10101", containerExternalId: "10001", reference: "PAY-1", title: "Fix receipt rounding" });
+    const s = new ClaudeCodeSim({ sessionId: "5f0c2a9e-aaaa-4c0a-9d6e-000000000501", litellmUserId: "user-dana", litellmTeamId: "team-payments", cwd: PAYMENTS, branch: "pay-1-fix-receipt-rounding" });
+    s.prompt("Fix the rounding in receipts and run the billing tests.")
+      .agent("", [edit("src/billing/receipt.py")])
+      .agent("", [bash("pytest tests/billing -q", "18 passed in 1.30s")])
+      .agent("Done.")
+      .prompt("Now cover half-cent totals with a test too.")
+      .agent("", [edit("tests/billing/test_receipt.py")])
+      .agent("Added.");
+    const records = s.records;
+    await replay(db, records.slice(0, 4));
+    expect(await sweepAssociations(db, deps, later())).toEqual({ linked: 1, suggested: 0 });
+    // A first write is never held back.
+    jira.pacing = { linkRefreshMs: 60 * 60_000, openItemsMs: 15 * 60_000 };
+    expect(await sweepLinkWrites(db, deps, later(15))).toMatchObject({ written: 1 });
+    const writes = () => jira.calls.filter((c) => c.op === "writeLink").map((c) => (c.body as { totals: { tokens: number } }).totals.tokens);
+
+    // New work on the task: the link is due again, and the step looks at the task again without asking Jira.
+    await replay(db, records.slice(4));
+    const [w] = await db.select().from(workItem);
+    expect(w.linkDueAt).not.toBeNull();
+    expect(await sweepAssociations(db, deps, later())).toEqual({ linked: 0, suggested: 0 });
+    expect(jira.calls.filter((c) => c.op === "fetchWorkItems")).toHaveLength(1);
+    // The refresh waits out the hour since the first write, then carries the new totals.
+    expect(await sweepLinkWrites(db, deps, later(20))).toMatchObject({ written: 0 });
+    const [held] = await db.select().from(workItem);
+    expect(held.linkDueAt!.getTime()).toBe(held.lastWrittenAt!.getTime() + 60 * 60_000);
+    expect(writes()).toHaveLength(1);
+    expect(await sweepLinkWrites(db, deps, later(76))).toMatchObject({ written: 1 });
+    expect(writes()[1]).toBeGreaterThan(writes()[0]);
+    expect(jira.links.get("10101")!.text).toMatch(/^1 agent task · /);
+  });
+
+  it("confirms each reference once: a second task naming a held item links from what is held, and a number that is no item is asked about again only after an hour", async () => {
+    const board = await connectMonday();
+    await tie("acme/storefront", board.containerId);
+    const monday = fakes.get("monday");
+    monday.put({ externalId: "4471235001", containerExternalId: "4471235", title: "Order history pagination" });
+    await replay(db, storefront("5f0c2a9e-aaaa-4c0a-9d6e-000000000502", "pagination", "4471235001"));
+    await replay(db, storefront("5f0c2a9e-aaaa-4c0a-9d6e-000000000503", "pagination-follow-up", "4471235001"));
+    await replay(db, storefront("5f0c2a9e-aaaa-4c0a-9d6e-000000000504", "pagination-typo", "4471235999"));
+    expect(await sweepAssociations(db, deps, later())).toEqual({ linked: 2, suggested: 0 });
+    const fetched = () => monday.calls.filter((c) => c.op === "fetchWorkItems").map((c) => (c.body as { references: string[] }).references);
+    expect(fetched().sort()).toEqual([["4471235001"], ["4471235999"]]);
+
+    await db.update(task).set({ associationDueAt: new Date() }).where(eq(task.origin, "auto"));
+    expect(await sweepAssociations(db, deps, later(20))).toEqual({ linked: 0, suggested: 0 });
+    expect(fetched()).toHaveLength(2);
+    await db.update(task).set({ associationDueAt: new Date() }).where(eq(task.origin, "auto"));
+    await sweepAssociations(db, deps, later(75));
+    expect(fetched()).toEqual([...fetched().slice(0, 2), ["4471235999"]]);
+  });
+
+  it("weighs a task's title candidates once per summary, and lists a container's open items once for several tasks within the tool's pacing", async () => {
+    const ops = await connectJira({ key: "OPS", externalId: "10002", name: "Operations" });
+    await tie("acme/payments-api", ops.containerId);
+    const jira = fakes.get("jira");
+    jira.put({ externalId: "10203", containerExternalId: "10002", reference: "OPS-203", title: "Flaky login test", statusCategory: "in_progress" });
+    await replay(db, payments("5f0c2a9e-aaaa-4c0a-9d6e-000000000505", "fix-flaky-login-test", "user-dana", "The login test is flaky on CI. Find out why and fix it."));
+    await replay(db, payments("5f0c2a9e-aaaa-4c0a-9d6e-000000000506", "speed-up-ci", "user-dana", "CI takes twenty minutes. Make it faster."));
+    const model = stubModel((body) => (body.messages[0].content.includes("work item") ? '{"match": null}' : '{"same_task": true}'));
+    const withModel = { ...deps, model: model.cfg };
+    const listings = () => jira.calls.filter((c) => c.op === "openWorkItems").length;
+    await sweepAssociations(db, withModel, later());
+    expect(model.calls.map((c) => c.purpose)).toEqual(["associate", "associate"]);
+    expect(listings()).toBe(1);
+
+    // Looked at again with the same summaries: nothing is asked of the model or the tool.
+    await db.update(task).set({ associationDueAt: new Date() }).where(eq(task.origin, "auto"));
+    await sweepAssociations(db, withModel, later(12));
+    expect(model.calls).toHaveLength(2);
+    expect(listings()).toBe(1);
+
+    // A new summary is weighed again, from the listing still fresh; one past the pacing lists again.
+    const [first] = await db.select().from(task).where(eq(task.origin, "auto")).orderBy(asc(task.createdAt));
+    await db.update(task).set({ title: "Fix the flaky login test", lastSummarizedAt: new Date(), associationDueAt: new Date() }).where(eq(task.id, first.id));
+    await sweepAssociations(db, withModel, later(14));
+    expect(model.calls).toHaveLength(3);
+    expect(listings()).toBe(1);
+    await db.update(task).set({ title: "Fix the flaky login test on CI", lastSummarizedAt: new Date(Date.now() + 60_000), associationDueAt: new Date() }).where(eq(task.id, first.id));
+    await sweepAssociations(db, withModel, later(16));
+    expect(model.calls).toHaveLength(4);
+    expect(listings()).toBe(2);
   });
 });
 

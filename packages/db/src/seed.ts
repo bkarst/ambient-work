@@ -1,8 +1,8 @@
 // Dev seed: one org, two teams and a few people, so the board has someone to sign in as.
 // The LiteLLM ids match router/config.dev.yaml and the replay fixtures.
 import { fileURLToPath } from "node:url";
-import { eq } from "drizzle-orm";
-import { createDb, DEFAULT_AUTO_STATUS_RULES, membership, org, task, team, teamRepo, user, type Db } from "./index";
+import { and, eq } from "drizzle-orm";
+import { createDb, DEFAULT_AUTO_STATUS_RULES, membership, org, pmsConnection, pmsContainer, task, team, teamRepo, user, type Db } from "./index";
 
 export const SEED = {
   org: "Acme",
@@ -88,9 +88,33 @@ export async function seed(db: Db) {
   return o;
 }
 
+/**
+ * Development with AMBIENT_PMS_FAKE=1 (`compose.stub.yaml`): connects the fake Jira that the worker
+ * and the dashboard then serve (services/worker/src/integrations/fake.ts), as an org admin would in
+ * Settings → Integrations, so a replayed session is linked to a work item and its link written with
+ * no real tool. The projects are the fake's own, PAY sharing its key with the Payments team on purpose.
+ */
+export async function seedFakeTools(db: Db, orgId: string): Promise<void> {
+  const [existing] = await db.select({ id: pmsConnection.id }).from(pmsConnection).where(and(eq(pmsConnection.orgId, orgId), eq(pmsConnection.tool, "jira")));
+  if (existing) return;
+  // The fakes never read the credential; it is stored as an unsealed one is in development.
+  const [c] = await db
+    .insert(pmsConnection)
+    .values({ orgId, tool: "jira", tenantId: "jira-fake", name: "jira.fake", state: "connected", credential: `plain:${Buffer.from("fake:fake").toString("base64")}` })
+    .returning({ id: pmsConnection.id });
+  await db.insert(pmsContainer).values([
+    { orgId, connectionId: c.id, externalId: "10001", key: "PAY", name: "Payments" },
+    { orgId, connectionId: c.id, externalId: "10002", key: "OPS", name: "Operations" },
+  ]);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { db, client } = createDb();
   const o = await seed(db);
   console.log(`seeded org ${o.name} (${o.id})`);
+  if (process.env.AMBIENT_PMS_FAKE === "1") {
+    await seedFakeTools(db, o.id);
+    console.log("connected the fake Jira (AMBIENT_PMS_FAKE=1)");
+  }
   await client.end();
 }

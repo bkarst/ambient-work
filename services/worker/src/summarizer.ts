@@ -2,6 +2,7 @@
 // through the LiteLLM proxy under a system key so its cost lands in the same ledger as overhead.
 // Off until the proxy URL and system key are set and a model is named (config.ts); cards then keep
 // their first-prompt titles.
+import { scheduleTaskLinks } from "./integrations/associations";
 import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambiently/db";
 import { and, asc, desc, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -147,6 +148,8 @@ export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): P
     }
     patch.suggestion = suggestion.title || suggestion.description ? suggestion : null;
     await tx.update(task).set(patch).where(eq(task.id, taskId));
+    // An item push mode created shows the title and description: it is due a refresh.
+    if (patch.title !== undefined || patch.description !== undefined) await scheduleTaskLinks(tx, taskId, new Date());
     await notifyTask(tx, { orgId: t.orgId, teamId: t.teamId, taskId });
   });
   return out;

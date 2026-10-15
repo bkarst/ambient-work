@@ -26,6 +26,11 @@ class Metric {
     this.values.set(this.key(labels), value);
   }
 
+  /** Forgets every series: for a gauge rebuilt from scratch on each scrape, so one that emptied is not left standing. */
+  clear(): void {
+    this.values.clear();
+  }
+
   render(): string {
     const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} ${this.type}`];
     // A counter nobody has touched still reports 0, so a rate over it is defined from the first scrape.
@@ -59,8 +64,13 @@ export const metrics = {
   associateModel: counter("ambient_associate_model_requests_total", "Questions to the product's model about which work item a task is, by outcome (match, none, invalid, error)."),
   linkWrites: counter("ambient_pms_link_writes_total", "Writes of Ambiently's link into a tool, by tool and outcome."),
   pmsBudget: gauge("ambient_pms_budget_remaining", "What a tool says is left of its rate budget, by tool."),
+  pmsBudgetLimit: gauge("ambient_pms_budget_limit", "The whole of a tool's rate budget, where it is known, by tool."),
+  // Emitted once push mode (phase 9) and the nightly drift check (phase 10) exist; the alerts on them are already in place.
+  itemWrites: counter("ambient_pms_item_writes_total", "Push mode's creates and field updates, by tool, kind and outcome."),
+  drift: counter("ambient_pms_drift_total", "Differences the nightly check found and repaired, by tool and kind."),
   pmsOldestEvent: gauge("ambient_pms_oldest_event_seconds", "Age of the oldest tool event not yet handled."),
   pmsConnections: gauge("ambient_pms_connections", "Connections to tools, by tool and state."),
+  pmsMissed: gauge("ambient_pms_missed_last_hour", "Changes polling found in the last hour that no webhook had delivered, by tool."),
   streamLength: gauge("ambient_stream_length", "Call records on the stream, processed or not."),
   streamWaiting: gauge("ambient_stream_waiting", "Call records not yet processed: undelivered plus delivered and unacknowledged."),
   streamLag: gauge("ambient_stream_oldest_waiting_seconds", "Age of the oldest call record not yet processed."),
@@ -112,7 +122,34 @@ export async function collectDatabase(db: Db, now = new Date()): Promise<void> {
   const [oldest] = await db.select({ at: sql<string | null>`min(${pmsEvent.receivedAt})` }).from(pmsEvent);
   metrics.pmsOldestEvent.set(oldest?.at ? Math.max(0, (now.getTime() - new Date(oldest.at).getTime()) / 1000) : 0);
   const connections = await db.select({ tool: pmsConnection.tool, state: pmsConnection.state, n: sql<number>`count(*)::int` }).from(pmsConnection).groupBy(pmsConnection.tool, pmsConnection.state);
+  metrics.pmsConnections.clear();
   for (const c of connections) metrics.pmsConnections.set(c.n, { tool: c.tool, state: c.state });
+  collectMissed(now);
+}
+
+/** When polling found changes no webhook had delivered, by tool: kept for an hour, for `pnpm service status`. */
+const missed = new Map<string, number[]>();
+const HOUR_MS = 60 * 60 * 1000;
+
+export function noteMissed(tool: string, at: Date): void {
+  const times = missed.get(tool) ?? [];
+  times.push(at.getTime());
+  missed.set(tool, times.length > 10_000 ? times.slice(-10_000) : times);
+}
+
+function collectMissed(now: Date): void {
+  metrics.pmsMissed.clear();
+  for (const [tool, times] of missed) {
+    const recent = times.filter((t) => t > now.getTime() - HOUR_MS);
+    missed.set(tool, recent);
+    if (recent.length) metrics.pmsMissed.set(recent.length, { tool });
+  }
+}
+
+/** What a tool says is left of its budget, and of how much; neither is reported while unknown. */
+export function reportBudget(tool: string, budget: { remaining: number | null; limit: number | null }): void {
+  if (budget.remaining !== null) metrics.pmsBudget.set(budget.remaining, { tool });
+  if (budget.limit !== null) metrics.pmsBudgetLimit.set(budget.limit, { tool });
 }
 
 /** Serves /metrics. `collect` refreshes the gauges before each scrape; if it fails the counters are still served. */

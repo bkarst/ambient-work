@@ -6,6 +6,7 @@ import { apiKey, call, providerAccount, session, signal, task, turn, user, type 
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DEFAULT_ENROLLMENT_USER_ID, DEFAULT_SYSTEM_USER_ID } from "./config";
 import { assignTask } from "./segmentation";
+import { scheduleTaskLinks } from "./integrations/associations";
 import { notifyTask, refreshStatus, rollupTask } from "./tasks";
 
 /**
@@ -140,6 +141,7 @@ export async function reattribute(
     const [{ last }] = await tx.select({ last: sql<Date | null>`max(coalesce(${call.endedAt}, ${call.startedAt}))` }).from(call).where(eq(call.taskId, taskId));
     await refreshStatus(tx, taskId, "rule", { actorId: to.userId });
     await rollupTask(tx, taskId, last ? new Date(last) : t.lastActivityAt);
+    await scheduleTaskLinks(tx, taskId, new Date());
     await notifyTask(tx, { orgId: t.orgId, teamId: t.teamId, taskId });
   }
   return { calls: calls.length, sessions: sessionIds.length, tasks: tasks.size };

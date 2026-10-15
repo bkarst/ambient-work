@@ -1,22 +1,24 @@
 // Ambiently's one link on each work item, refreshed on a debounce (spec/pms-integration.md § What
 // Ambiently writes to Jira, § How an association gets made). Never from `rollupTask`: a task's
 // totals change on every call, and the tool hears about it a few minutes later at most once.
-import { org, pmsConnection, pmsContainer, workItem, type Db } from "@ambiently/db";
+import { org, pmsConnection, pmsContainer, workItem, type Db, type WorkItemWrite } from "@ambiently/db";
 import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
-import { metrics } from "../metrics";
+import { metrics, reportBudget } from "../metrics";
 import { ToolError } from "./adapter";
 import { LINK_DEBOUNCE_MS, workItemTotals } from "./associations";
 import { callTool } from "./connections";
 import type { IntegrationDeps } from "./deps";
+import { pushChanges } from "./push";
 import { adapterFor } from "./registry";
+import { workItemUrl } from "./text";
+
+export { workItemUrl };
 
 /**
  * How long a sweep holds an item, so another worker does not write the same link. Always longer than
  * the debounce, so a change made during the write lands before the claim (scheduleLinkWrite).
  */
 const CLAIM_MS = Math.max(5 * 60_000, LINK_DEBOUNCE_MS + 60_000);
-/** Where a work item's page is: what the link points at. */
-export const workItemUrl = (dashboardUrl: string, workItemId: string) => `${dashboardUrl}/work-items/${workItemId}`;
 
 export interface LinkWritesResult {
   written: number;
@@ -76,13 +78,17 @@ export async function writeLink(db: Db, deps: IntegrationDeps, workItemId: strin
     return "nothing";
   }
   const totals = await workItemTotals(db, workItemId);
-  const target = { externalId: w.externalId, containerExternalId: k.externalId, linkField: k.linkField, statusField: k.statusField, assigneeField: k.assigneeField };
+  const target = { externalId: w.externalId, containerExternalId: k.externalId, linkField: k.linkField, statusField: k.statusField, assigneeField: k.assigneeField, ambientlyId: w.id };
   const adapter = await adapterFor(db, c, deps);
+  // An item push mode created also gets its changed title, description and status (push.ts).
+  const push = await pushChanges(db, w, k, deps.dashboardUrl);
+  const pushFields = push && (push.fields.title !== undefined || push.fields.description !== undefined || push.fields.status !== undefined) ? push.fields : null;
   if (totals.tasks === 0) {
-    // No task left: the link goes, if one was ever written.
-    if (w.lastWrite) {
+    // No task left: the link goes, if one was ever written. What push mode wrote is still remembered.
+    if (w.lastWrite && w.lastWrite.tasks > 0) {
       await callTool(db, c, () => adapter.clearLink(target));
-      await db.update(workItem).set({ lastWrite: null, lastWrittenAt: now }).where(eq(workItem.id, workItemId));
+      const { title, description, status, statusRefused } = w.lastWrite;
+      await db.update(workItem).set({ lastWrite: w.createdForTaskId ? { tasks: 0, tokens: 0, cost: 0, title, description, status, statusRefused } : null, lastWrittenAt: now }).where(eq(workItem.id, workItemId));
       await release();
       metrics.linkWrites.inc(1, { tool: c.tool, outcome: "cleared" });
       return "cleared";
@@ -91,14 +97,58 @@ export async function writeLink(db: Db, deps: IntegrationDeps, workItemId: strin
     return "nothing";
   }
   const write = { tasks: totals.tasks, tokens: totals.tokens, cost: totals.cost };
-  if (w.lastWrite && w.lastWrite.tasks === write.tasks && w.lastWrite.tokens === write.tokens && Math.abs(w.lastWrite.cost - write.cost) < 1e-9) {
+  // A pushed item's last write can hold its fields before any link was written (tasks 0): the first link is not a refresh.
+  const linkWritten = !!w.lastWrite && w.lastWrite.tasks > 0;
+  const totalsSame = linkWritten && w.lastWrite!.tasks === write.tasks && w.lastWrite!.tokens === write.tokens && Math.abs(w.lastWrite!.cost - write.cost) < 1e-9;
+  if (totalsSame && !pushFields) {
+    // Back at the status last written: a status refused meanwhile no longer matters, and may be tried again when it comes round.
+    if (push && w.lastWrite?.statusRefused && push.desired.status === w.lastWrite.status) {
+      const { statusRefused: _dropped, ...kept } = w.lastWrite;
+      await db.update(workItem).set({ lastWrite: kept }).where(eq(workItem.id, workItemId));
+    }
     await release();
     return "nothing";
   }
-  await callTool(db, c, () => adapter.writeLink(target, { ...write, url: workItemUrl(deps.dashboardUrl, workItemId) }));
-  await db.update(workItem).set({ lastWrite: { ...w.lastWrite, ...write }, lastWrittenAt: now }).where(eq(workItem.id, workItemId));
+  // A refresh waits out the tool's spacing (monday.com's daily cap); a first write does not. Held
+  // back only while it still holds the sweep's claim: a later change moved it, and the next sweep decides.
+  const spacing = adapter.pacing?.().linkRefreshMs ?? 0;
+  if (linkWritten && w.lastWrittenAt && now.getTime() - w.lastWrittenAt.getTime() < spacing) {
+    await db
+      .update(workItem)
+      .set({ linkDueAt: new Date(w.lastWrittenAt.getTime() + spacing) })
+      .where(and(eq(workItem.id, workItemId), claim ? eq(workItem.linkDueAt, claim) : undefined));
+    return "nothing";
+  }
+  const link = { ...write, url: workItemUrl(deps.dashboardUrl, workItemId) };
+  const next: WorkItemWrite = { ...(w.lastWrite ?? { tasks: 0, tokens: 0, cost: 0 }) };
+  let linkDone = false;
+  if (pushFields && adapter.updateWorkItem) {
+    // Every changed field together, and on monday.com the link in the same call.
+    const r = await callTool(db, c, () => adapter.updateWorkItem!({ ...target, pushSettings: k.pushSettings }, pushFields, totalsSame ? undefined : link));
+    linkDone = r.linkWritten;
+    if (pushFields.title !== undefined) {
+      next.title = pushFields.title;
+      metrics.itemWrites.inc(1, { tool: c.tool, kind: "title", outcome: "ok" });
+    }
+    if (pushFields.description !== undefined) {
+      next.description = pushFields.description;
+      metrics.itemWrites.inc(1, { tool: c.tool, kind: "description", outcome: "ok" });
+    }
+    if (pushFields.status !== undefined) {
+      if (r.statusRefused) next.statusRefused = pushFields.status;
+      else {
+        next.status = pushFields.status;
+        delete next.statusRefused;
+      }
+      metrics.itemWrites.inc(1, { tool: c.tool, kind: "status", outcome: r.statusRefused ? "refused" : "ok" });
+    }
+  }
+  if (!totalsSame && !linkDone) await callTool(db, c, () => adapter.writeLink(target, link));
+  if (push && push.desired.status === next.status) delete next.statusRefused;
+  Object.assign(next, write);
+  await db.update(workItem).set({ lastWrite: next, lastWrittenAt: now }).where(eq(workItem.id, workItemId));
   await release();
-  metrics.linkWrites.inc(1, { tool: c.tool, outcome: "ok" });
-  metrics.pmsBudget.set(adapter.budget().remaining ?? -1, { tool: c.tool });
+  if (!totalsSame) metrics.linkWrites.inc(1, { tool: c.tool, outcome: "ok" });
+  reportBudget(c.tool, adapter.budget());
   return "written";
 }
