@@ -108,6 +108,9 @@ pnpm service retry                 # give the worker back what it set aside, onc
 It needs the setup above done once (`.env`, `pnpm install`, `uv sync`, the database), and Postgres
 and Redis started at login by something else, such as `brew services start postgresql@15` and
 `brew services start redis`. The worker waits for them and applies migrations each time it starts.
+When the Mac shuts down before Postgres has stopped, Postgres can find its own lock file at the next
+login and refuse to start; while the worker waits, it removes that file (only one written before the
+Mac last started, for the Postgres a launchd agent runs on the port in `.env`) and starts Postgres.
 The agents run this checkout as it is on disk; to work on the worker with file watching,
 `pnpm service stop worker` and run `pnpm dev:worker` as usual. `start` records the PATH and the
 architecture node runs as in your shell (x86_64 in a terminal under Rosetta), so the agents load the

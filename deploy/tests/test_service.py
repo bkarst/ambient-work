@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import plistlib
 import subprocess
 import tempfile
@@ -61,6 +62,94 @@ class AddressTest(unittest.TestCase):
     def test_redis(self) -> None:
         self.assertEqual(service.redis_address({}), ("localhost", 6379))
         self.assertEqual(service.redis_address({"AMBIENT_REDIS_URL": "rediss://:secret@cache:6380/2"}), ("cache", 6380))
+
+
+class StaleLockTest(unittest.TestCase):
+    """A Postgres lock file left from before the Mac restarted, as on Nov 9, 2026: it named pid 763,
+    which macOS had given to useractivityd, and Postgres would not start until it was removed."""
+
+    BOOTED = 1794271414.0
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.agents = Path(home.name) / "LaunchAgents"
+        self.agents.mkdir()
+        self.data = Path(home.name) / "postgresql@14"
+        self.data.mkdir()
+        self.lock = self.data / "postmaster.pid"
+        patch = mock.patch.object(service, "AGENTS", self.agents)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def agent(self, name: str, spec: dict) -> None:
+        with (self.agents / f"{name}.plist").open("wb") as f:
+            plistlib.dump(spec, f)
+
+    def homebrew(self) -> None:
+        self.agent("sh.brew.postgresql@14", {"Label": "sh.brew.postgresql@14", "KeepAlive": True,
+                                              "ProgramArguments": ["/usr/local/opt/postgresql@14/bin/postgres", "-D", str(self.data)]})
+
+    def write_lock(self, written: float, port: int = 5432) -> None:
+        self.lock.write_text(f"763\n{self.data}\n1794116179\n{port}\n/tmp\nlocalhost\n 251736189     65536\nstopping\n", encoding="utf-8")
+        os.utime(self.lock, (written, written))
+
+    def test_finds_one_written_before_the_mac_started_for_the_port_the_worker_uses(self) -> None:
+        self.homebrew()
+        self.write_lock(self.BOOTED - 3600)
+        self.assertEqual(service.stale_lock(("localhost", 5432), self.BOOTED), ("sh.brew.postgresql@14", self.lock, "763"))
+        self.assertEqual(service.stale_lock("/tmp/.s.PGSQL.5432", self.BOOTED), ("sh.brew.postgresql@14", self.lock, "763"))
+
+    def test_leaves_a_running_postgres_another_port_and_one_elsewhere_alone(self) -> None:
+        self.homebrew()
+        self.write_lock(self.BOOTED + 60)
+        self.assertIsNone(service.stale_lock(("localhost", 5432), self.BOOTED))
+        self.write_lock(self.BOOTED - 3600, port=5433)
+        self.assertIsNone(service.stale_lock(("localhost", 5432), self.BOOTED))
+        self.write_lock(self.BOOTED - 3600)
+        self.assertIsNone(service.stale_lock(("db.internal", 5432), self.BOOTED))
+        self.assertIsNone(service.stale_lock(("localhost", 5432), None))
+
+    def test_reads_the_data_directory_from_pgdata_and_skips_other_agents(self) -> None:
+        (self.agents / "broken.plist").write_text("not a plist", encoding="utf-8")
+        self.agent("com.example.other", {"Label": "com.example.other", "ProgramArguments": ["/usr/bin/true", "-D", str(self.data)]})
+        self.write_lock(self.BOOTED - 3600)
+        self.assertIsNone(service.stale_lock(("localhost", 5432), self.BOOTED))
+        self.agent("local.pg", {"Label": "local.pg", "ProgramArguments": ["/opt/pg/bin/postgres"], "EnvironmentVariables": {"PGDATA": str(self.data)}})
+        self.assertEqual(service.stale_lock(("localhost", 5432), self.BOOTED), ("local.pg", self.lock, "763"))
+
+    def test_clearing_removes_it_and_has_launchd_start_postgres(self) -> None:
+        self.homebrew()
+        self.write_lock(self.BOOTED - 3600)
+        with mock.patch.object(service, "boot_time", return_value=self.BOOTED), mock.patch.object(service, "launchctl") as launchctl:
+            said = service.clear_stale_lock(("localhost", 5432))
+        self.assertFalse(self.lock.exists())
+        self.assertIn("pid 763", said)
+        launchctl.assert_called_once_with("kickstart", f"{service.domain()}/sh.brew.postgresql@14")
+        with mock.patch.object(service, "boot_time", return_value=self.BOOTED), mock.patch.object(service, "launchctl") as launchctl:
+            self.assertIsNone(service.clear_stale_lock(("localhost", 5432)))
+        launchctl.assert_not_called()
+
+    def test_the_worker_clears_it_while_it_waits(self) -> None:
+        up = iter([False, True])
+        out = io.StringIO()
+        with mock.patch.object(service, "reachable", side_effect=lambda address: address != ("localhost", 5432) or next(up)), \
+                mock.patch.object(service, "clear_stale_lock", return_value="removed it") as clear, \
+                mock.patch.object(service.time, "sleep"), contextlib.redirect_stdout(out):
+            service.wait_for({"Postgres": ("localhost", 5432), "Redis": ("localhost", 6379)})
+        clear.assert_called_once_with(("localhost", 5432))
+        self.assertIn("[service] Postgres: removed it", out.getvalue())
+
+    def test_status_says_why_postgres_is_down(self) -> None:
+        self.homebrew()
+        self.write_lock(self.BOOTED - 3600)
+        with mock.patch.object(service, "reachable", return_value=False), mock.patch.object(service, "boot_time", return_value=self.BOOTED):
+            row = service.postgres_row(("localhost", 5432))
+        self.assertEqual((row["state"], row["level"]), ("down", "red"))
+        self.assertIn("left from before the Mac restarted", row["detail"])
+        self.lock.unlink()
+        with mock.patch.object(service, "reachable", return_value=False), mock.patch.object(service, "boot_time", return_value=self.BOOTED):
+            self.assertEqual(service.postgres_row(("localhost", 5432))["detail"], "nothing answers at localhost:5432; the worker waits for it")
 
 
 class RedisProtocolTest(unittest.TestCase):

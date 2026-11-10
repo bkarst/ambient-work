@@ -18,7 +18,9 @@ changes up on `restart`. The worker applies migrations each time it starts.
 
 Postgres and Redis are not started here. Run them however suits the machine, as long as they also
 start at login (with Homebrew: `brew services start postgresql@15` and `brew services start redis`).
-The worker waits for them. Logs go to ~/Library/Logs/ambient-work/.
+The worker waits for them. While it waits, it removes a lock file that a Mac shut down before Postgres
+stopped can leave behind to keep Postgres from starting again (see `stale_lock`). Logs go to
+~/Library/Logs/ambient-work/.
 
 `start` records the PATH it is run with and the architecture node runs as, so the agents find the
 same node, pnpm and uv and load the same native modules. Run it again after changing either. Needs
@@ -224,6 +226,92 @@ def reachable(address: Address) -> bool:
         return True
     except OSError:
         return False
+
+
+# -- a Postgres that cannot start -----------------------------------------------------------------
+#
+# Postgres keeps a lock file, postmaster.pid, in its data directory while it runs, and refuses to start
+# while the process the file names is alive. Most shutdowns of the Mac leave the file behind: launchd
+# stops Postgres with a smart shutdown, which waits for every client to leave, and the Mac kills it
+# first. Postgres clears such a file itself when its process is gone, but process numbers start over
+# at boot, and the number may belong to something else by then. On Nov 9, 2026 it was macOS's
+# useractivityd, and Postgres refused to start every ten seconds for two hours while everything waited.
+#
+# A file written before the Mac last started is stale by definition, since every process from before
+# then is gone. That is the only kind removed here, and only for a local Postgres on the port the worker
+# uses, run by a launchd agent of this user's (Homebrew's, say), which launchd then starts again.
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def boot_time() -> Optional[float]:
+    """When this Mac last started, as the kernel has it."""
+    out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+    match = re.search(r"\bsec = (\d+)", out)
+    return float(match.group(1)) if match else None
+
+
+def local_port(address: Address) -> Optional[int]:
+    """The port of a Postgres on this Mac, from its address; None for one elsewhere."""
+    if isinstance(address, str):
+        match = re.search(r"\.s\.PGSQL\.(\d+)$", address)
+        return int(match.group(1)) if match else None
+    return address[1] if address[0] in LOCAL_HOSTS else None
+
+
+def postgres_agents() -> List[Tuple[str, Path]]:
+    """The launchd agents in ~/Library/LaunchAgents that run a Postgres server: each one's label, and the
+    data directory it runs (its -D argument, or PGDATA)."""
+    found = []
+    for path in sorted(AGENTS.glob("*.plist")):
+        try:
+            with path.open("rb") as f:
+                spec = plistlib.load(f)
+            args = [str(arg) for arg in spec.get("ProgramArguments") or [spec.get("Program", "")]]
+            if Path(args[0]).name not in ("postgres", "postmaster"):
+                continue
+            data = next((args[i + 1] for i in range(len(args) - 1) if args[i] == "-D"), None) or (spec.get("EnvironmentVariables") or {}).get("PGDATA")
+        except Exception:  # Other programs' agents are theirs to get right; one that cannot be read is no Postgres.
+            continue
+        if data:
+            found.append((str(spec.get("Label") or path.stem), Path(data)))
+    return found
+
+
+def stale_lock(address: Address, booted: Optional[float]) -> Optional[Tuple[str, Path, str]]:
+    """The lock file left from before the Mac last started in the data directory of the Postgres the
+    address names, if there is one: the agent's label, the file, and the process number it names."""
+    port = local_port(address)
+    if port is None or booted is None:
+        return None
+    for label_, data in postgres_agents():
+        lock = data / "postmaster.pid"
+        try:
+            written = lock.stat().st_mtime
+            lines = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        # The lines are the process number, the data directory, when it started, then the port.
+        if len(lines) >= 4 and lines[3].strip() == str(port) and written < booted:
+            return label_, lock, lines[0].strip()
+    return None
+
+
+def clear_stale_lock(address: Address) -> Optional[str]:
+    """Removes a lock file that keeps the local Postgres from starting (see above) and has launchd start
+    it, saying what it did; None when there was none."""
+    found = stale_lock(address, boot_time())
+    if not found:
+        return None
+    agent, lock, pid = found
+    try:
+        lock.unlink()
+    except FileNotFoundError:
+        return None  # Postgres got there first.
+    except OSError as e:
+        return f"could not remove {lock}, left from before the Mac restarted: {e}"
+    launchctl("kickstart", f"{domain()}/{agent}")
+    return f"removed {lock}, left from before the Mac restarted (it named pid {pid}), and started {agent}"
 
 
 def redis(env: Dict[str, str], *commands: List[str]) -> List[Any]:
@@ -777,6 +865,20 @@ def tunnel_row(url: Optional[str], state: Optional[Dict[str, str]], lines: List[
     return row("failing", "red", reason or "ngrok refused the tunnel", "pnpm service logs tunnel")
 
 
+def postgres_row(address: Address) -> Dict[str, str]:
+    """Postgres's row: up, or down and why, when the reason is a lock file the worker will clear."""
+    def row(state: str, level: str, detail: str, note: str = "") -> Dict[str, str]:
+        return {"name": "postgres", "state": state, "level": level, "detail": detail, "note": note}
+
+    if reachable(address):
+        return row("up", "green", shown(address))
+    stale = stale_lock(address, boot_time())
+    if stale:
+        return row("down", "red", f"{stale[1]} is left from before the Mac restarted, so it cannot start",
+                   "The worker removes it while it waits for Postgres; pnpm service restart worker if it is not waiting.")
+    return row("down", "red", f"nothing answers at {shown(address)}; the worker waits for it")
+
+
 class Paint:
     def __init__(self) -> None:
         self.on = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
@@ -831,11 +933,7 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
         pid = (state or {}).get("pid")
         rows.append(tunnel_row(tunnel_url(env), state, this_run(TUNNEL, pid) if pid else this_run(TUNNEL), f"running {uptime(pid)}".strip() if pid else ""))
 
-    pg = postgres_address(env)
-    if reachable(pg):
-        row("postgres", "up", "green", shown(pg))
-    else:
-        row("postgres", "down", "red", f"nothing answers at {shown(pg)}; the worker waits for it")
+    rows.append(postgres_row(postgres_address(env)))
     rd = redis_address(env)
     try:
         undone, _ = waiting(env)
@@ -1045,6 +1143,10 @@ def wait_for(services: Dict[str, Address], seconds: float = 120) -> None:
         if not told:
             print(f"[service] waiting for {' and '.join(down)}", flush=True)
             told = True
+        # A Postgres that a lock file from before the Mac restarted keeps from starting never comes up on its own.
+        cleared = clear_stale_lock(services["Postgres"]) if "Postgres" in down else None
+        if cleared:
+            print(f"[service] Postgres: {cleared}", flush=True)
         time.sleep(2)
 
 
