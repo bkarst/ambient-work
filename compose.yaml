@@ -53,7 +53,7 @@ services:
     restart: "no"
 
   postgres:
-    image: postgres:15
+    image: postgres:15.19
     environment:
       POSTGRES_USER: ambient
       POSTGRES_PASSWORD_FILE: /run/ambient/postgres-password
@@ -71,7 +71,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7
+    image: redis:7.4.12
     # Call records wait here between the proxy and the worker, so they are kept across restarts.
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -84,9 +84,11 @@ services:
 
   # S3-compatible storage for payloads. SeaweedFS in its single-container mode; any S3-compatible
   # service can take its place by pointing AMBIENT_S3_ENDPOINT at it and dropping these two services.
+  # Every image is pinned: an unpinned one changes under the stack with no change here.
   storage:
-    image: chrislusf/seaweedfs
-    command: ["server", "-dir=/data", "-s3", "-s3.config=/run/ambient/s3.json"]
+    image: chrislusf/seaweedfs:4.53
+    # Its master otherwise reports cluster statistics to telemetry.seaweedfs.com.
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/run/ambient/s3.json", "-master.telemetry=false"]
     volumes:
       - storage:/data
       - secrets:/run/ambient:ro
@@ -94,7 +96,9 @@ services:
       init-secrets:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "8333"]
+      # The S3 server's own health route, which needs no credentials. It listens on the container's
+      # address and on localhost; curl tries each address localhost has, and the image includes it.
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://localhost:8333/healthz"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -202,7 +206,7 @@ services:
 
   prometheus:
     profiles: ["monitoring"]
-    image: prom/prometheus
+    image: prom/prometheus:v3.16.0
     volumes:
       - ./deploy/prometheus:/etc/prometheus:ro
     ports:

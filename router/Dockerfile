@@ -2,7 +2,7 @@
 # callback loads the redaction rules it shares with the worker from packages/redaction:
 #   docker build -f router/Dockerfile -t ambient-proxy .
 FROM python:3.12-slim
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
 # The image keeps the repository's layout, so the callback finds the rules where it does in development.
 WORKDIR /app/router
 ENV UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1

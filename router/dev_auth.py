@@ -1,9 +1,13 @@
 """The proxy's auth hook: which caller a key belongs to.
 
-Two kinds of key. Fixed keys: the development keys below, and a deployment's own enrollment token and
-system key. Personal router keys (`awk_…`), which a person creates on the dashboard's Setup page for a
-harness the org's provider keys pay for, such as OpenCode: the dashboard is asked whether such a key
-is good. Both stand in for the token exchange described in spec § Sign-in and onboarding.
+Two kinds of key. Fixed keys: a deployment's own enrollment token and system key, and in development
+the keys below. Personal router keys (`awk_…`), which a person creates on the dashboard's Setup page
+for a harness the org's provider keys pay for, such as OpenCode: the dashboard is asked whether such a
+key is good. Both stand in for the token exchange described in spec § Sign-in and onboarding.
+
+The development keys are written in this file for anyone to read, so the proxy accepts them only with
+AMBIENT_DEV_KEYS=1 (router/dev-proxy.sh and the stub Compose stack set it). Without that setting the
+proxy needs AMBIENT_SYSTEM_KEY, and does not start without it.
 
 Tracking fails open, but this does not: a personal key spends the org's provider keys, so one the
 dashboard cannot vouch for is refused.
@@ -12,11 +16,13 @@ dashboard cannot vouch for is refused.
 import hashlib
 import os
 import time
+from collections.abc import Mapping
 
 import httpx
 from fastapi import Request
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
 
+# Accepted only with AMBIENT_DEV_KEYS=1.
 DEV_KEYS = {
     "sk-dev-dana": ("user-dana", "team-payments"),
     "sk-dev-lee": ("user-lee", "team-payments"),
@@ -29,12 +35,39 @@ DEV_KEYS = {
     # the worker identifies the caller by the provider account the harness reports.
     "sk-dev-enroll": ("ambient-work-enrollment", None),
 }
+DEV_SYSTEM_KEY = "sk-dev-system"
+
+Env = Mapping[str, str]
 
 
-# A deployment's own enrollment token and system key, where it has them (Compose generates both).
-for _name, _user in (("AMBIENT_ENROLLMENT_TOKEN", "ambient-work-enrollment"), ("AMBIENT_SYSTEM_KEY", "ambient-work-system")):
-    if os.environ.get(_name):
-        DEV_KEYS[os.environ[_name]] = (_user, None)
+def dev_keys_on(env: Env) -> bool:
+    return (env.get("AMBIENT_DEV_KEYS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def fixed_keys(env: Env) -> dict[str, tuple[str | None, str | None]]:
+    """The keys accepted as they are: the deployment's own enrollment token and system key, where it
+    has them (Compose generates both), and the development keys where they are turned on."""
+    keys = dict(DEV_KEYS) if dev_keys_on(env) else {}
+    for name, user in (("AMBIENT_ENROLLMENT_TOKEN", "ambient-work-enrollment"), ("AMBIENT_SYSTEM_KEY", "ambient-work-system")):
+        if env.get(name):
+            keys[env[name]] = (user, None)
+    return keys
+
+
+def system_key(env: Env) -> str:
+    """The key the proxy proves itself to the dashboard with. Outside development there is no default:
+    the summarizer could not call and no personal key could be checked, so the proxy does not start."""
+    key = env.get("AMBIENT_SYSTEM_KEY") or (DEV_SYSTEM_KEY if dev_keys_on(env) else "")
+    if not key:
+        raise RuntimeError(
+            "AMBIENT_SYSTEM_KEY is not set, so the proxy will not start. Set it to the key the worker "
+            "uses (Compose generates one), or set AMBIENT_DEV_KEYS=1 to accept the fixed development "
+            "keys in router/dev_auth.py, on a proxy only this machine can reach."
+        )
+    return key
+
+
+FIXED_KEYS = fixed_keys(os.environ)
 
 PERSONAL_PREFIX = "awk_"
 # How long the dashboard's answer about a key holds: revoking a key takes effect within a minute.
@@ -72,10 +105,7 @@ class PersonalKeys:
         return ok
 
 
-personal = PersonalKeys(
-    os.environ.get("AMBIENT_DASHBOARD_URL") or "http://localhost:4100",
-    os.environ.get("AMBIENT_SYSTEM_KEY") or "sk-dev-system",
-)
+personal = PersonalKeys(os.environ.get("AMBIENT_DASHBOARD_URL") or "http://localhost:4100", system_key(os.environ))
 
 
 async def user_api_key_auth(request: Request, api_key: str) -> UserAPIKeyAuth:
@@ -86,7 +116,7 @@ async def user_api_key_auth(request: Request, api_key: str) -> UserAPIKeyAuth:
         # No LiteLLM user: the worker finds the person by the key's hash. LiteLLM hashes only keys that
         # start with "sk-" and records any other as it is, so it is handed the hash, never the key.
         return UserAPIKeyAuth(api_key=hashlib.sha256(key.encode()).hexdigest())
-    if key not in DEV_KEYS:
-        raise ProxyException(message="unknown dev key", type="auth_error", param="api_key", code=401)
-    user_id, team_id = DEV_KEYS[key]
+    if key not in FIXED_KEYS:
+        raise ProxyException(message="unknown key", type="auth_error", param="api_key", code=401)
+    user_id, team_id = FIXED_KEYS[key]
     return UserAPIKeyAuth(api_key=key, user_id=user_id, team_id=team_id)

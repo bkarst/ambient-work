@@ -1,6 +1,6 @@
 # Ambiently — Product Spec
 
-Oct 5, 2026 · @Benjamin
+Oct 5, 2026
 
 ## Summary and goals
 
@@ -82,7 +82,7 @@ This record was checked against the repository on Oct 6, 2026, and updated the s
 - Local development ran on Postgres 14. Nothing used so far needs 15.
 - Real-traffic tests that need an API-key model use a free OpenRouter model first, named by `OPEN_ROUTER_MODEL_STRING` (currently `nvidia/nemotron-3.5-lightning:free`) with `OPEN_ROUTER_API_KEY`. Meta's `muse-spark-1.3-contributor` (`MUSE_API_KEY`) is the backup (decided Oct 6, 2026). The dev proxy routes both (`openrouter/*` and `muse-*`); the OpenCode sessions above ran on the Muse model before this decision, and the summarizer run used the OpenRouter one.
 - Jev, the decision model named under Testing strategy, is not in use for now (decided Oct 6, 2026). Nothing built depends on it, and its mentions there are deferred.
-- The proxy's auth hook is `router/dev_auth.py` in every configuration, Compose included, so the fixed development keys (`sk-dev-*`) are accepted wherever the proxy runs. The token exchange and LiteLLM virtual keys of step 10 replace it.
+- The proxy's auth hook is `router/dev_auth.py` in every configuration, Compose included. Its fixed development keys (`sk-dev-*`) are public, so it accepts them only with `AMBIENT_DEV_KEYS=1`, which `router/dev-proxy.sh` and the stub Compose stack set; anywhere else the proxy accepts only the deployment's own enrollment token and system key and personal router keys, and does not start without `AMBIENT_SYSTEM_KEY` (decided Nov 9, 2026). The token exchange and LiteLLM virtual keys of step 10 replace it.
 - Personal router keys are long-lived keys the dashboard issues and the auth hook checks with it, not short-lived keys from the token helper, which needs sign-in (steps 11 and 12). They are revoked by hand or with their person.
 - Hooks are command hooks that run the install command's forwarder, not HTTP hooks: Claude Code refuses an HTTP hook to a private address, and only a command can read the transcript (see Remote control sessions).
 

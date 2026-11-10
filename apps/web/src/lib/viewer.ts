@@ -37,6 +37,11 @@ export function devAuthEnabled(): boolean {
   return (process.env.AUTH_MODE ?? "dev") === "dev" && process.env.NODE_ENV !== "production";
 }
 
+/** Whether a request's Host names this machine: localhost, a 127.x address or [::1], with any port. */
+export function isLoopbackHost(host: string | null): boolean {
+  return /^(localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i.test(host ?? "");
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function loadViewer(userId: string | undefined): Promise<Viewer | null> {

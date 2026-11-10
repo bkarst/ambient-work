@@ -20,7 +20,7 @@
         "webhookEvent": "jira:issue_created",
         "issue_event_type_name": "issue_created",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
           "accountId": "account-1",
           "avatarUrls": {},
           "displayName": "Ambiently",
@@ -87,7 +87,7 @@
               "isWatching": true
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -98,7 +98,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -246,7 +246,7 @@
         "webhookEvent": "jira:issue_updated",
         "issue_event_type_name": "issue_updated",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
           "accountId": "account-1",
           "avatarUrls": {},
           "displayName": "Ambiently",
@@ -313,7 +313,7 @@
               "isWatching": true
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -324,7 +324,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -440,7 +440,7 @@
         "webhookEvent": "jira:issue_updated",
         "issue_event_type_name": "issue_generic",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
           "accountId": "account-1",
           "avatarUrls": {},
           "displayName": "Ambiently",
@@ -507,7 +507,7 @@
               "isWatching": true
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -518,7 +518,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -634,7 +634,7 @@
         "webhookEvent": "jira:issue_updated",
         "issue_event_type_name": "issue_updated",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=557058%3A82001a66-b58d-406d-8f42-2bd5ab5437dc",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-2",
           "accountId": "account-2",
           "avatarUrls": {},
           "displayName": "Person 1",
@@ -701,7 +701,7 @@
               "isWatching": false
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -712,7 +712,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -828,7 +828,7 @@
         "webhookEvent": "jira:issue_updated",
         "issue_event_type_name": "issue_generic",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=557058%3A82001a66-b58d-406d-8f42-2bd5ab5437dc",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-2",
           "accountId": "account-2",
           "avatarUrls": {},
           "displayName": "Person 1",
@@ -900,7 +900,7 @@
               "isWatching": false
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -911,7 +911,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -1036,7 +1036,7 @@
         "timestamp": 1792063623028,
         "webhookEvent": "jira:issue_deleted",
         "user": {
-          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+          "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
           "accountId": "account-1",
           "avatarUrls": {},
           "displayName": "Ambiently",
@@ -1108,7 +1108,7 @@
               "isWatching": true
             },
             "creator": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",
@@ -1119,7 +1119,7 @@
             "subtasks": [],
             "created": "2026-10-15T04:25:33.126-0700",
             "reporter": {
-              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+              "self": "https://acme.atlassian.net/rest/api/2/user?accountId=account-1",
               "accountId": "account-1",
               "avatarUrls": {},
               "displayName": "Ambiently",

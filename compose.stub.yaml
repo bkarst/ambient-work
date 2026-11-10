@@ -1,8 +1,9 @@
 # A stand-in model provider, so the stack runs end to end with no provider key and nothing billed:
 #   docker compose -f compose.yaml -f compose.stub.yaml up --build
 # It also loads the development seed (the Acme org and three people), which the fixed development
-# keys and deploy/smoke.sh expect, so the first-run steps in the dashboard are already done. Jira,
-# monday.com and GitHub are in-process fakes (AMBIENT_PMS_FAKE), with the fake Jira connected.
+# keys (accepted in this stack only) and deploy/smoke.sh expect, so the first-run steps in the
+# dashboard are already done. Jira, monday.com and GitHub are in-process fakes (AMBIENT_PMS_FAKE),
+# with the fake Jira connected.
 services:
   stub:
     build:
@@ -28,6 +29,9 @@ services:
   proxy:
     command: ["litellm", "--config", "config.dev.yaml", "--port", "4000"]
     environment:
+      # The fixed development keys (router/dev_auth.py), for the seed's people and deploy/smoke.sh.
+      # Only here: the stub spends nothing, and the other two stacks accept none of them.
+      AMBIENT_DEV_KEYS: "1"
       ANTHROPIC_API_KEY: stub
       ANTHROPIC_API_BASE: http://stub:4010
       OPENAI_API_KEY: stub

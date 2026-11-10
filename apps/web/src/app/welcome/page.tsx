@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { DevSignInNotice } from "@/components/dev-sign-in-notice";
 import { CopyButton } from "@/components/panel-controls";
 import { ActionForm } from "@/components/settings-form";
 import { installCommand } from "@/lib/enrollment";
@@ -51,6 +52,7 @@ export default async function WelcomePage() {
   if (!(await orgExists())) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-16">
+        <DevSignInNotice framed />
         <h1 className="text-title font-semibold">Welcome to Ambiently</h1>
         <CreateOrg />
       </main>
@@ -66,6 +68,7 @@ export default async function WelcomePage() {
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-16">
+      <DevSignInNotice framed />
       <header>
         <h1 className="text-title font-semibold">Welcome to Ambiently</h1>
         <p className="mt-1 text-muted">Two things get the first task onto a board.</p>

@@ -8,6 +8,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose -f compose.yaml -f compose.stub.yaml)
+# `compose exec` skips the entrypoint that loads the generated secrets (the database address among
+# them), so commands run inside a container go through the same wrapper.
+in_worker=("${compose[@]}" exec -T worker sh /deploy/with-secrets.sh)
 proxy="http://127.0.0.1:${PROXY_PORT:-4000}"
 web="http://127.0.0.1:${WEB_PORT:-4100}"
 
@@ -38,16 +41,16 @@ wait_metric http://127.0.0.1:9464/metrics ambient_callback_written_total 1
 wait_metric http://127.0.0.1:9465/metrics 'ambient_worker_calls_total\{result="processed"\}' 1
 echo "ok: a call went from the proxy to the worker"
 
-"${compose[@]}" exec -T worker pnpm kill-switch on
+"${in_worker[@]}" pnpm kill-switch on
 call 5f0c2a9e-dddd-4c0a-9d6e-00000000000d
 wait_metric http://127.0.0.1:9465/metrics 'ambient_worker_calls_total\{result="paused"\}' 1
 wait_metric http://127.0.0.1:9465/metrics ambient_kill_switch_orgs 1
-"${compose[@]}" exec -T worker pnpm kill-switch off
+"${in_worker[@]}" pnpm kill-switch off
 echo "ok: the kill switch recorded a call without parsing it"
 
 # The association step looks at a task once its work settles (half a minute), and the link is written
 # on its debounce (three minutes), so the second wait is long.
-"${compose[@]}" exec -T worker pnpm replay jiraKeyCollision
+"${in_worker[@]}" pnpm replay jiraKeyCollision
 wait_metric http://127.0.0.1:9465/metrics 'ambient_associations_total\{tool="jira",method="branch",outcome="linked"\}' 1 60
 echo "ok: a session on a branch naming PAY-1 was linked to the fake Jira's PAY-1, not to Ambiently's"
 wait_metric http://127.0.0.1:9465/metrics 'ambient_pms_link_writes_total\{tool="jira",outcome="ok"\}' 1 180

@@ -376,7 +376,7 @@ class ToolRowsTest(unittest.TestCase):
 
 
 class TunnelTest(unittest.TestCase):
-    URL = "https://callum-rhapsodistic-marion.ngrok-free.dev"
+    URL = "https://acme-webhooks.ngrok-free.dev"
 
     def test_runs_only_for_an_ngrok_domain_over_https(self) -> None:
         self.assertEqual(service.tunnel_url({"AMBIENT_WEBHOOK_URL": self.URL + "/"}), self.URL)
@@ -389,7 +389,7 @@ class TunnelTest(unittest.TestCase):
 
     def test_forwards_the_dashboard_behind_the_policy_with_the_inspector_off(self) -> None:
         cmd = service.tunnel_command(self.URL)
-        self.assertEqual(cmd[:3], ["ngrok", "http", "4100"])
+        self.assertEqual(cmd[:3], ["ngrok", "http", "127.0.0.1:4100"])
         self.assertEqual(cmd[cmd.index("--url") + 1], self.URL)
         self.assertEqual(cmd[cmd.index("--traffic-policy-file") + 1], str(service.TUNNEL_POLICY))
         self.assertTrue(service.TUNNEL_POLICY.exists())
@@ -412,7 +412,7 @@ class TunnelTest(unittest.TestCase):
     LOG = [
         't=2026-10-15T10:00:00-0500 lvl=info msg="open config file" path="/Users/x/ngrok.yml" err=nil',
         't=2026-10-15T10:00:01-0500 lvl=info msg="client session established" obj=tunnels.session',
-        't=2026-10-15T10:00:01-0500 lvl=info msg="started tunnel" obj=tunnels name=command_line addr=http://localhost:4100 url=https://callum-rhapsodistic-marion.ngrok-free.dev',
+        't=2026-10-15T10:00:01-0500 lvl=info msg="started tunnel" obj=tunnels name=command_line addr=http://localhost:4100 url=https://acme-webhooks.ngrok-free.dev',
     ]
 
     def test_reads_ngrok_s_log(self) -> None:
@@ -439,7 +439,7 @@ class TunnelTest(unittest.TestCase):
         self.assertEqual(row({"pid": "9"}, self.LOG[:1]), ("running 3m", "yellow"))
         self.assertEqual(row({"last exit code": "1"}, []), ("restarting", "yellow"))
         self.assertEqual(row({"pid": "9"}, self.LOG, url=None), ("not wanted", "yellow"))
-        self.assertIn("callum-rhapsodistic-marion.ngrok-free.dev", service.tunnel_row(self.URL, {"pid": "9"}, self.LOG, "")["detail"])
+        self.assertIn("acme-webhooks.ngrok-free.dev", service.tunnel_row(self.URL, {"pid": "9"}, self.LOG, "")["detail"])
 
 
 class StatusTest(unittest.TestCase):

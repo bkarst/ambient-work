@@ -125,7 +125,7 @@ describe("Claude Code adapter", () => {
         {
           role: "system",
           content: [
-            { type: "text", text: "# Environment\nYou have been invoked in the following environment: \n - Primary working directory: /Users/ben/ambient-work\n - Is a git repository: true\n" },
+            { type: "text", text: "# Environment\nYou have been invoked in the following environment: \n - Primary working directory: /Users/dana/src/payments-api\n - Is a git repository: true\n" },
             { type: "tool_addition", tools: [{ name: "Read" }] },
           ],
         },
@@ -140,7 +140,7 @@ describe("Claude Code adapter", () => {
     };
     const rec = record({ route: "/v1/messages", headers: { "x-claude-code-session-id": "s" } });
     const adapter = pickAdapter(rec, body);
-    expect(adapter.context(adapter.transcript(rec, body))).toEqual({ cwd: "/Users/ben/ambient-work", branch: "main" });
+    expect(adapter.context(adapter.transcript(rec, body))).toEqual({ cwd: "/Users/dana/src/payments-api", branch: "main" });
   });
 
   it("keeps the project's directory when the agent moves about inside it", () => {
@@ -152,11 +152,11 @@ describe("Claude Code adapter", () => {
       const a = pickAdapter(rec, body);
       return a.context(a.transcript(rec, body)).cwd;
     };
-    expect(ctx("/Users/ben/ambient-work/services/worker (was /Users/ben/ambient-work)")).toBe("/Users/ben/ambient-work");
-    expect(ctx("/Users/ben/ambient-work (was /Users/ben/ambient-work/services/worker)")).toBe("/Users/ben/ambient-work");
+    expect(ctx("/Users/dana/src/payments-api/services/worker (was /Users/dana/src/payments-api)")).toBe("/Users/dana/src/payments-api");
+    expect(ctx("/Users/dana/src/payments-api (was /Users/dana/src/payments-api/services/worker)")).toBe("/Users/dana/src/payments-api");
     // Two unrelated directories: the earlier one stands.
-    expect(ctx("/tmp/scratch (was /Users/ben/ambient-work)")).toBe("/Users/ben/ambient-work");
-    expect(ctx("/Users/ben/ambient-work/apps/web/src/app/(app)")).toBe("/Users/ben/ambient-work/apps/web/src/app/(app)");
+    expect(ctx("/tmp/scratch (was /Users/dana/src/payments-api)")).toBe("/Users/dana/src/payments-api");
+    expect(ctx("/Users/dana/src/payments-api/apps/web/src/app/(app)")).toBe("/Users/dana/src/payments-api/apps/web/src/app/(app)");
     expect(outerDir("/a/b", "/a/bc")).toBe("/a/b");
   });
 

@@ -27,7 +27,7 @@ import { sweepSummaries } from "../src/summarizer";
 import { feed, seededOrg, stubModel, useDatabase } from "./db";
 
 const db = useDatabase();
-const BOARD = "18435571804";
+const BOARD = "5000000001";
 const DAY = Date.parse("2026-10-14T00:00:00Z");
 const MINUTE = 60_000;
 

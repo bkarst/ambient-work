@@ -1,6 +1,7 @@
 import { user } from "@ambiently/db";
 import { asc, eq } from "drizzle-orm";
 import { switchDevUserAction } from "@/app/actions";
+import { DevSignInNotice } from "@/components/dev-sign-in-notice";
 import { LiveRefresh } from "@/components/live-refresh";
 import { AutoSubmitSelect, Nav } from "@/components/sidebar";
 import { redirect } from "next/navigation";
@@ -53,6 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col">
+        <DevSignInNotice />
         {paused && (
           <p role="status" className="border-b border-line bg-attn-bg px-6 py-2 text-meta text-attn">
             Tracking is paused. Agent calls are still recorded with their cost, but they are not becoming tasks, and nothing on the boards moves on its own.

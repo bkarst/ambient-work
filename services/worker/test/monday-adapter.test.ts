@@ -31,7 +31,7 @@ function stub(answer: (q: Sent) => { status?: number; body: unknown }) {
   return { fetch, sent };
 }
 
-const BOARD = { externalId: "18435571804", key: null, name: "My first project", statusField: "project_status", assigneeField: "project_owner", linkField: "link_1" };
+const BOARD = { externalId: "5000000001", key: null, name: "My first project", statusField: "project_status", assigneeField: "project_owner", linkField: "link_1" };
 const ME = { data: { me: { account: { id: "4471000", slug: "acme", tier: "standard" } } } };
 const item = (id: string, name: string, o: { board?: string; done?: boolean; label?: string; people?: string; updated?: string; state?: string } = {}) => ({
   id, name, state: o.state ?? "active", updated_at: o.updated ?? new Date().toISOString(), url: `https://acme.monday.com/boards/${o.board ?? BOARD.externalId}/pulses/${id}`, board: { id: o.board ?? BOARD.externalId },
@@ -115,7 +115,7 @@ describe("push mode", () => {
   const PUSH = { ...BOARD, pushSettings: { groupId: "topics", descriptionField: "long_text_1", statusMap: { in_progress: "Working on it", completed: "Done" } as const } };
 
   it("creates an item in the chosen group with its name, mapped status label and description column, in one call", async () => {
-    const { fetch, sent } = stub(() => ({ body: { data: { create_item: { id: "1000099", name: "Round cart totals", url: "https://acme.monday.com/boards/18435571804/pulses/1000099", board: { id: BOARD.externalId } } } } }));
+    const { fetch, sent } = stub(() => ({ body: { data: { create_item: { id: "1000099", name: "Round cart totals", url: "https://acme.monday.com/boards/5000000001/pulses/1000099", board: { id: BOARD.externalId } } } } }));
     const item = await adapter(fetch).createWorkItem(PUSH, { title: "Round cart totals", description: "Cart totals round half up.", status: "in_progress", url: "https://dash/board?task=WEB-2" });
     expect(sent).toHaveLength(1);
     expect(sent[0].query).toContain("create_item(board_id: $board, group_id: $group, item_name: $name, column_values: $values");

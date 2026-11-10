@@ -1,4 +1,4 @@
-# The webhook tunnel's traffic policy. pnpm service runs `ngrok http 4100` with it when .env sets
+# The webhook tunnel's traffic policy. pnpm service runs `ngrok http 127.0.0.1:4100` with it when .env sets
 # AMBIENT_WEBHOOK_URL to an ngrok domain (deploy/ambiently, the tunnel part). Only a tool's webhook
 # delivery, POST /api/v1/integrations/<connection id>, reaches the dashboard; every other request is
 # answered at ngrok's edge with a 404 and never reaches this Mac. The dashboard's sign-in is a

@@ -37,8 +37,8 @@ redis-cli -u "${AMBIENT_REDIS_URL:-redis://localhost:6379}" del "$AMBIENT_STREAM
 echo "== router in stub mode on $ROUTER"
 (cd router && exec uv run python dev/stub_provider.py "$STUB_PORT") >"$WORK/stub.log" 2>&1 &
 PIDS+=($!)
-(cd router && ANTHROPIC_API_KEY=stub ANTHROPIC_API_BASE="http://localhost:$STUB_PORT" LITELLM_MASTER_KEY="sk-$(openssl rand -hex 16)" \
-  exec uv run litellm --config config.dev.yaml --port "$PROXY_PORT") >"$WORK/proxy.log" 2>&1 &
+(cd router && ANTHROPIC_API_KEY=stub ANTHROPIC_API_BASE="http://localhost:$STUB_PORT" LITELLM_MASTER_KEY="sk-$(openssl rand -hex 16)" AMBIENT_DEV_KEYS=1 \
+  exec uv run litellm --config config.dev.yaml --host 127.0.0.1 --port "$PROXY_PORT") >"$WORK/proxy.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 90); do curl -sf "$ROUTER/health/liveliness" >/dev/null && break; sleep 1; done
 curl -sf "$ROUTER/health/liveliness" >/dev/null || fail "the router did not start"

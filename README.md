@@ -3,6 +3,15 @@
 Turns coding-agent traffic (Claude Code, Codex, OpenCode and others) routed through LiteLLM into tasks with a
 title, status and cost, shown on a Kanban board. Spec: [`spec/ambiently-spec.md`](spec/ambiently-spec.md).
 
+> [!WARNING]
+> **Pre-release: there is no sign-in yet.** The dashboard runs with a development sign-in, so whoever
+> can open it can view as anyone in the org, prompts and code included, and the first person to open a
+> new one becomes its owner. Keep it reachable from your own machine only. The dashboard, the dev proxy
+> and the Compose stack all listen on 127.0.0.1, and every page of a development dashboard says so. To
+> listen on a network anyway, which is safe only on one you trust completely, run
+> `pnpm --filter web dev -H 0.0.0.0` or `AMBIENT_PROXY_HOST=0.0.0.0 router/dev-proxy.sh`. Sign-in is
+> step 11 of the spec's remaining work.
+
 ## Run it locally
 
 Needs Node 22+, pnpm, Python 3.11+ with uv, and Postgres and Redis on localhost.
@@ -28,7 +37,9 @@ pnpm replay --via-proxy http://localhost:4000
 ```
 
 To point a real harness at the dev proxy, use one of the dev keys in `router/dev_auth.py`
-(`sk-dev-dana`, `sk-dev-lee`, `sk-dev-sam`) and start the proxy with `MODE=api` (real provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MUSE_API_KEY` or `OPEN_ROUTER_API_KEY`) or `MODE=subscription` (the harness's own plan login; see `router/config.subscription.yaml`).
+(`sk-dev-dana`, `sk-dev-lee`, `sk-dev-sam`). They are public, so only a proxy started with
+`AMBIENT_DEV_KEYS=1` accepts them: `dev-proxy.sh` sets it, and listens only on this machine
+(`AMBIENT_PROXY_HOST` changes that). Start the proxy with `MODE=api` (real provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MUSE_API_KEY` or `OPEN_ROUTER_API_KEY`) or `MODE=subscription` (the harness's own plan login; see `router/config.subscription.yaml`).
 
 ### Summaries from a real model
 
@@ -213,7 +224,7 @@ and `promtool test rules alerts.test.yml` in that directory checks the integrati
 ### Kill switch
 
 ```sh
-pnpm kill-switch on      # or: docker compose exec worker pnpm kill-switch on
+pnpm kill-switch on      # in Compose: docker compose exec worker sh /deploy/with-secrets.sh pnpm kill-switch on
 pnpm kill-switch         # shows where it stands
 pnpm kill-switch off
 ```

@@ -1,5 +1,6 @@
 # Provider API keys instead of plan sign-ins: the org's keys pay, and each person needs a router
-# key of their own (the fixed development keys, until router identity is built).
+# key of their own, made on the dashboard's Setup page (awk_…). The fixed development keys are
+# refused here.
 #   docker compose -f compose.yaml -f compose.api.yaml up --build
 services:
   proxy:

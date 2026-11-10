@@ -33,7 +33,9 @@ case "$MODE" in
     ;;
   *) echo "unknown MODE=$MODE (stub, api, subscription)" >&2; exit 2 ;;
 esac
-# LiteLLM refuses to start without a master key. Requests use the dev keys in dev_auth.py instead.
+# LiteLLM refuses to start without a master key. Requests use the dev keys in dev_auth.py instead,
+# which are public, so this proxy listens only on this machine unless AMBIENT_PROXY_HOST says otherwise.
 export LITELLM_MASTER_KEY="${LITELLM_MASTER_KEY:-sk-$(openssl rand -hex 32)}"
+export AMBIENT_DEV_KEYS="${AMBIENT_DEV_KEYS:-1}"
 export AMBIENT_STATE_DIR="${AMBIENT_STATE_DIR:-$PWD/../var/state}"
-uv run litellm --config "${CONFIG_OVERRIDE:-$CONFIG}" --port "$PORT"
+uv run litellm --config "${CONFIG_OVERRIDE:-$CONFIG}" --host "${AMBIENT_PROXY_HOST:-127.0.0.1}" --port "$PORT"

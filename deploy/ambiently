@@ -51,7 +51,8 @@ SCRIPT = Path(__file__).resolve()
 REPO = SCRIPT.parent.parent
 PARTS = ("proxy", "worker", "web")
 MODES = ("subscription", "api", "stub")
-# Where the proxy and the dashboard listen: dev-proxy.sh's default port, and apps/web's dev script.
+# Where the proxy and the dashboard listen, on this machine only: dev-proxy.sh's default port, and
+# apps/web's dev script.
 PORTS = {"proxy": 4000, "web": 4100}
 # What each answers on once it is up: the proxy's own health check, and the dashboard's front page.
 HEALTH = {"proxy": "/health/liveliness", "web": "/"}
@@ -174,8 +175,10 @@ def tunnel_url(env: Dict[str, str]) -> Optional[str]:
 
 def tunnel_command(url: str) -> List[str]:
     """ngrok forwarding that domain to the dashboard, with the policy that refuses all but deliveries.
-    Its request inspector is off, so the deliveries' contents are not kept in memory for viewing."""
-    return ["ngrok", "http", str(PORTS["web"]), "--url", url, "--traffic-policy-file", str(TUNNEL_POLICY),
+    Its request inspector is off, so the deliveries' contents are not kept in memory for viewing. The
+    dashboard listens on 127.0.0.1 only, so ngrok is given that address rather than "localhost", which
+    it could take to mean ::1."""
+    return ["ngrok", "http", f"127.0.0.1:{PORTS['web']}", "--url", url, "--traffic-policy-file", str(TUNNEL_POLICY),
             "--inspect=false", "--log", "stdout", "--log-format", "logfmt", "--log-level", "info"]
 
 

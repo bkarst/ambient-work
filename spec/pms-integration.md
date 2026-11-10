@@ -638,7 +638,7 @@ Nothing in this document has been tried against a live Jira site or monday.com a
 
 #### Results: Jira (Oct 15, 2026)
 
-Captured against `benkarst.atlassian.net` (Jira Free, added Oct 15, 2026 to the org that holds the service account), with a service account's OAuth 2.0 client credentials and the classic scopes `read:jira-work`, `write:jira-work`, `read:jira-user`, `manage:jira-webhook`. The redacted responses are `services/worker/test/fixtures/jira-v3-kan-captured-2026-10-15.json`; `TEST_JIRA_PROJECT=KAN pnpm --filter @ambiently/worker capture jira` repeats the session. Every issue it created was deleted again.
+Captured against a Jira Free site (added Oct 15, 2026 to the org that holds the service account), with a service account's OAuth 2.0 client credentials and the classic scopes `read:jira-work`, `write:jira-work`, `read:jira-user`, `manage:jira-webhook`. The redacted responses are `services/worker/test/fixtures/jira-v3-kan-captured-2026-10-15.json`; `TEST_JIRA_PROJECT=KAN pnpm --filter @ambiently/worker capture jira` repeats the session. Every issue it created was deleted again.
 
 | Claim or question | Outcome |
 | --- | --- |

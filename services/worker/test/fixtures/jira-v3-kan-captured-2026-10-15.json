@@ -2103,7 +2103,7 @@
               {
                 "id": "10055",
                 "author": {
-                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-1",
                   "accountId": "account-1",
                   "emailAddress": "person-1@acme.test",
                   "avatarUrls": {},
@@ -2126,7 +2126,7 @@
               {
                 "id": "10054",
                 "author": {
-                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-1",
                   "accountId": "account-1",
                   "emailAddress": "person-1@acme.test",
                   "avatarUrls": {},
@@ -2151,7 +2151,7 @@
               {
                 "id": "10053",
                 "author": {
-                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=712020%3Adba26fa2-8e3d-4d59-a7b6-053b75544e30",
+                  "self": "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-00000000c10d/rest/api/3/user?accountId=account-1",
                   "accountId": "account-1",
                   "emailAddress": "person-1@acme.test",
                   "avatarUrls": {},
