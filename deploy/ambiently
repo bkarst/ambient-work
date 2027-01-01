@@ -442,7 +442,7 @@ def hooks_row(backlog: Dict[str, Any], listening: bool = True) -> Dict[str, str]
     When the dashboard is not listening, by choice, waiting is all the events can do."""
     n = backlog["waiting"]
     if not listening:
-        return {"name": "hooks", "state": "not listening", "level": "yellow", "detail": f"{n} Claude Code event{'' if n == 1 else 's'} kept on this machine until {DASHBOARD_ONLY} is off", "note": ""}
+        return {"name": "hooks", "state": "not listening", "level": "yellow", "detail": f"{n} Claude Code event{'' if n == 1 else 's'} kept on this machine until it listens again", "note": ""}
     if backlog["stuck"]:
         since = time.strftime("%b %d %H:%M", time.localtime(backlog["oldest"]))
         return {"name": "hooks", "state": f"{n} stuck", "level": "red", "detail": f"Claude Code events waiting since {since}: the dashboard has taken none since",
