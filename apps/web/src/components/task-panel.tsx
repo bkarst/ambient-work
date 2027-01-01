@@ -2,6 +2,7 @@ import Link from "next/link";
 import { clock, COST_STATE_LABEL, HARNESS_LABEL, money, STATUS_LABEL, tokens, TOOL_LABEL } from "@/lib/format";
 import type { TaskDetail } from "@/lib/queries";
 import { Avatar, Chip, HarnessBadge, SourceMark, StatusDot } from "./bits";
+import { OutsideLink } from "./outside-link";
 import { CloseOnEscape, CopyButton, CriterionBox, EditableText, ResumeAutoButton, StatusSelect, SuggestionButtons } from "./panel-controls";
 import { LinkByReference, SuggestionControls, UnlinkControls } from "./work-item-controls";
 
@@ -217,7 +218,7 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
                     ) : r.type === "signal" ? (
                       <div>
                         <p className={r.failed ? "text-muted" : "text-ink"}>
-                          {r.url ? <a href={r.url} className="text-accent hover:underline">{r.text}</a> : r.text}
+                          {r.url ? <OutsideLink href={r.url} className="text-accent hover:underline">{r.text}</OutsideLink> : r.text}
                           {r.isEvidence && <span className="ml-1.5 text-meta text-faint">evidence</span>}
                         </p>
                         {r.detail && <code className="block truncate font-mono text-meta text-faint">{r.detail}</code>}
@@ -289,7 +290,7 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
                     <li key={w.workItemId} className="rounded-md bg-raised p-2 text-body">
                       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <Link href={`/work-items/${w.workItemId}`} className="font-mono text-meta text-muted hover:text-ink">{w.reference}</Link>
-                        <a href={w.url} className="min-w-0 flex-1 truncate text-ink hover:underline">{w.title}</a>
+                        <OutsideLink href={w.url} className="min-w-0 flex-1 truncate text-ink hover:underline">{w.title}</OutsideLink>
                         <span className="text-meta text-faint">{TOOL_LABEL[w.tool]}{w.statusLabel ? ` · ${w.statusLabel}` : ""}{w.deleted ? " · deleted" : ""}</span>
                       </p>
                       <p className="mt-1 flex flex-wrap items-center justify-between gap-2 text-meta text-muted">
@@ -315,7 +316,7 @@ export function TaskPanel({ task: t, closeHref, canEdit, canMove }: { task: Task
                 <dt className="text-muted">Pull requests</dt>
                 <dd>
                   {prs.map((u) => (
-                    <a key={u} href={u} className="block truncate text-accent hover:underline">{u.replace("https://github.com/", "")}</a>
+                    <OutsideLink key={u} href={u} className="block truncate text-accent hover:underline">{u.replace("https://github.com/", "")}</OutsideLink>
                   ))}
                 </dd>
               </>

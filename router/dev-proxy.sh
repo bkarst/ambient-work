@@ -6,7 +6,10 @@
 #   MODE=subscription     real providers, paid by each harness's own subscription login
 set -euo pipefail
 cd "$(dirname "$0")"
-set -a; [ -f ../.env ] && . ../.env; set +a
+# config.env holds the settings that are not secret. The shell's own values win over it, and .env over both.
+shell_env="$(export -p)"
+set -a; . ../config.env; eval "$shell_env"; [ -f ../.env ] && . ../.env; set +a
+unset shell_env
 
 PORT="${PORT:-4000}"
 MODE="${MODE:-stub}"

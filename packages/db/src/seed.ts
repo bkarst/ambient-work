@@ -17,11 +17,12 @@ export const SEED = {
   ],
 };
 
-export async function seed(db: Db) {
+/** `id` names the org's row: the sample data is loaded onto this seed under an id of its own (services/worker/src/sample). */
+export async function seed(db: Db, opts: { id?: string } = {}) {
   const existing = await db.select().from(org).where(eq(org.name, SEED.org));
   if (existing.length) return existing[0];
 
-  const [o] = await db.insert(org).values({ name: SEED.org }).returning();
+  const [o] = await db.insert(org).values({ id: opts.id, name: SEED.org }).returning();
   const teams = new Map<string, string>();
   for (const t of SEED.teams) {
     const [row] = await db
@@ -95,7 +96,7 @@ export async function seed(db: Db) {
  * no real tool. The projects are the fake's own, PAY sharing its key with the Payments team on purpose.
  */
 export async function seedFakeTools(db: Db, orgId: string): Promise<void> {
-  const [existing] = await db.select({ id: pmsConnection.id }).from(pmsConnection).where(and(eq(pmsConnection.orgId, orgId), eq(pmsConnection.tool, "jira")));
+  const [existing] = await db.select({ id: pmsConnection.id }).from(pmsConnection).where(and(eq(pmsConnection.orgId, orgId), eq(pmsConnection.tenantId, "jira-fake")));
   if (existing) return;
   // The fakes never read the credential; it is stored as an unsealed one is in development.
   const [c] = await db

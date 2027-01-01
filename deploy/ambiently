@@ -64,7 +64,7 @@ LOG_LIMIT = 10 * 1024 * 1024
 BANNER = "[service] starting "
 # The worker's consumer group (services/worker/src/consumer.ts).
 GROUP = "ambient-workers"
-# Where the worker serves its metrics when .env names no port: the compose stack's. Read for the tool rows.
+# Where the worker serves its metrics when the settings name no port: the compose stack's. Read for the tool rows.
 WORKER_METRICS_PORT = 9465
 # Changes found only by polling in the last hour before a tool's webhooks count as silent. One or two can be
 # a webhook still in flight when the poll ran.
@@ -134,14 +134,19 @@ def command(part: str) -> List[str]:
     return ["pnpm", "dev:web"]
 
 
-# -- the repo's .env and what it points at ------------------------------------------------------
+# -- the repo's settings and what they point at -------------------------------------------------
 
 
 def dotenv() -> Dict[str, str]:
-    """The repo's .env, read the way the shell that dev-proxy.sh sources it with would, near enough."""
+    """The repo's settings: config.env, and .env over it."""
+    return {**env_file("config.env"), **env_file(".env")}
+
+
+def env_file(name: str) -> Dict[str, str]:
+    """One of them, read the way the shell that dev-proxy.sh sources it with would, near enough."""
     values: Dict[str, str] = {}
     try:
-        text = (REPO / ".env").read_text(encoding="utf-8")
+        text = (REPO / name).read_text(encoding="utf-8")
     except OSError:
         return values
     for line in text.splitlines():
@@ -425,7 +430,7 @@ def hooks_row(backlog: Dict[str, Any]) -> Dict[str, str]:
 
 
 def worker_metrics_port(env: Dict[str, str]) -> int:
-    """The port the worker serves its metrics on: .env's, else the default. 0 is off."""
+    """The port the worker serves its metrics on: the settings', else the default. 0 is off."""
     value = env.get("AMBIENT_WORKER_METRICS_PORT", "").strip()
     return int(value) if value.isdigit() else WORKER_METRICS_PORT
 
@@ -1020,8 +1025,6 @@ def chosen(names: List[str], menu: bool = False) -> List[str]:
 def preflight(parts: List[str]) -> None:
     """Everything a part needs before launchd can usefully start it, reported together."""
     problems = []
-    if not (REPO / ".env").exists():
-        problems.append("There is no .env. Copy .env.example to .env and set AMBIENT_PAYLOAD_DIR in it.")
     hints = {"node": "Node 22 or later (brew install node)", "pnpm": "pnpm (corepack enable pnpm)", "uv": "uv (brew install uv)"}
     for tool, hint in hints.items():
         if not shutil.which(tool):
@@ -1168,7 +1171,7 @@ def run(part: str, arch: Optional[str]) -> None:
     as_arch = (lambda cmd: ["/usr/bin/arch", f"-{arch}", shutil.which(cmd[0]) or cmd[0]] + cmd[1:]) if arch else (lambda cmd: cmd)
     if part == "worker":
         env = dotenv()
-        # Its metrics feed the tool rows of `status`; .env may name another port, or 0 for none.
+        # Its metrics feed the tool rows of `status`; the settings may name another port, or 0 for none.
         os.environ.setdefault("AMBIENT_WORKER_METRICS_PORT", str(worker_metrics_port(env)))
         wait_for({"Postgres": postgres_address(env), "Redis": redis_address(env)})
         migrated = subprocess.run(as_arch(["pnpm", "db:migrate"]))

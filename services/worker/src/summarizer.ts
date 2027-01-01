@@ -3,7 +3,7 @@
 // Off until the proxy URL and system key are set and a model is named (config.ts); cards then keep
 // their first-prompt titles.
 import { scheduleTaskLinks } from "./integrations/associations";
-import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion } from "@ambiently/db";
+import { org, signal, summary, task, taskEvent, turn, type Db, type TaskSuggestion, type Tx } from "@ambiently/db";
 import { and, asc, desc, eq, gt, isNotNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ModelConfig } from "./config";
@@ -86,6 +86,39 @@ function safeJson(text: string): unknown {
   }
 }
 
+/**
+ * Saves a summary as the task's next version and puts it on the card. Edits win: a field a user has
+ * edited is locked, and the new text becomes a suggested update.
+ * @param t the task's row, locked by the caller
+ */
+export async function applySummary(tx: Tx, t: typeof task.$inferSelect, out: SummaryOutput, made: { model: string; tokens: number; cost: number }, at: Date): Promise<void> {
+  const [{ next }] = await tx
+    .select({ next: sql<number>`coalesce(max(${summary.version}), 0) + 1` })
+    .from(summary)
+    .where(eq(summary.taskId, t.id));
+  const [row] = await tx
+    .insert(summary)
+    .values({ orgId: t.orgId, taskId: t.id, version: next, title: out.title, description: out.description, ...made, createdAt: at })
+    .returning({ id: summary.id });
+
+  const suggestion: TaskSuggestion = { summaryId: row.id };
+  // A fresh title is what the association step compares with work items, so it looks at the task again.
+  const patch: Partial<typeof task.$inferInsert> = { keywords: out.keywords, lastSummarizedAt: at, summaryDueAt: null, associationDueAt: at };
+  for (const f of ["title", "description"] as const) {
+    if (out[f] === t[f]) continue;
+    if (t.fieldLocks[f]) suggestion[f] = out[f];
+    else {
+      patch[f] = out[f];
+      await tx.insert(taskEvent).values({ orgId: t.orgId, taskId: t.id, kind: "edit", field: f, from: t[f], to: out[f], source: "summarizer", at });
+    }
+  }
+  patch.suggestion = suggestion.title || suggestion.description ? suggestion : null;
+  await tx.update(task).set(patch).where(eq(task.id, t.id));
+  // An item push mode created shows the title and description: it is due a refresh.
+  if (patch.title !== undefined || patch.description !== undefined) await scheduleTaskLinks(tx, t.id, at);
+  await notifyTask(tx, { orgId: t.orgId, teamId: t.teamId, taskId: t.id });
+}
+
 /** Summarizes one task. Invalid output is retried once, then the previous summary stays. */
 export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): Promise<SummaryOutput | null> {
   const built = await buildDigest(db, taskId);
@@ -125,32 +158,7 @@ export async function summarizeTask(db: Db, cfg: ModelConfig, taskId: string): P
       await tx.update(task).set({ lastSummarizedAt: new Date(), summaryDueAt: null }).where(eq(task.id, taskId));
       return;
     }
-    const [{ next }] = await tx
-      .select({ next: sql<number>`coalesce(max(${summary.version}), 0) + 1` })
-      .from(summary)
-      .where(eq(summary.taskId, taskId));
-    const [row] = await tx
-      .insert(summary)
-      .values({ orgId: t.orgId, taskId, version: next, title: out.title, description: out.description, model, tokens, cost })
-      .returning({ id: summary.id });
-
-    // Edits win: a field a user has edited is locked, and the new text becomes a suggested update.
-    const suggestion: TaskSuggestion = { summaryId: row.id };
-    // A fresh title is what the association step compares with work items, so it looks at the task again.
-    const patch: Partial<typeof task.$inferInsert> = { keywords: out.keywords, lastSummarizedAt: new Date(), summaryDueAt: null, associationDueAt: new Date() };
-    for (const f of ["title", "description"] as const) {
-      if (out[f] === t[f]) continue;
-      if (t.fieldLocks[f]) suggestion[f] = out[f];
-      else {
-        patch[f] = out[f];
-        await tx.insert(taskEvent).values({ orgId: t.orgId, taskId, kind: "edit", field: f, from: t[f], to: out[f], source: "summarizer" });
-      }
-    }
-    patch.suggestion = suggestion.title || suggestion.description ? suggestion : null;
-    await tx.update(task).set(patch).where(eq(task.id, taskId));
-    // An item push mode created shows the title and description: it is due a refresh.
-    if (patch.title !== undefined || patch.description !== undefined) await scheduleTaskLinks(tx, taskId, new Date());
-    await notifyTask(tx, { orgId: t.orgId, teamId: t.teamId, taskId });
+    await applySummary(tx, t, out, { model, tokens, cost }, new Date());
   });
   return out;
 }

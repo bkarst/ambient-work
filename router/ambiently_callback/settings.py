@@ -1,7 +1,8 @@
 """The callback's settings, read from the environment once when the proxy loads it.
 
-Names are prefixed AMBIENT_ because LiteLLM loads the same .env file and takes bare names such as
-DATABASE_URL or AWS_* for itself.
+router/dev-proxy.sh fills it from config.env (committed) and .env (secrets, which wins). Names are
+prefixed AMBIENT_ because LiteLLM loads the same .env file and takes bare names such as DATABASE_URL or
+AWS_* for itself.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Mapping
 
 from .staging import BucketStager, DirectoryStager, Stager
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,8 @@ class Settings:
             redis_url=text("AMBIENT_REDIS_URL") or cls.redis_url,
             stream=text("AMBIENT_STREAM") or cls.stream,
             payload_s3=text("AMBIENT_PAYLOAD_S3"),
-            payload_dir=Path(text("AMBIENT_PAYLOAD_DIR")) if text("AMBIENT_PAYLOAD_DIR") else None,
+            # A relative path starts at the repository root, as in the worker's config.ts: the two must agree.
+            payload_dir=REPO / text("AMBIENT_PAYLOAD_DIR") if text("AMBIENT_PAYLOAD_DIR") else None,
             s3_endpoint=text("AMBIENT_S3_ENDPOINT"),
             s3_region=text("AMBIENT_S3_REGION"),
             s3_access_key_id=text("AMBIENT_S3_ACCESS_KEY_ID"),

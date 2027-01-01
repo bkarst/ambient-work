@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { versionStatus } from "@ambiently/db/constants";
+import Link from "next/link";
+import { SAMPLE_ORG_ID, versionStatus } from "@ambiently/db/constants";
 import { createRouterKeyAction, revokeHookTokenAction, revokeRouterKeyAction } from "@/app/settings-actions";
 import { HarnessBadge } from "@/components/bits";
 import { CopyButton } from "@/components/panel-controls";
@@ -91,7 +92,12 @@ export default async function SetupPage() {
 
       <section aria-label="Connect a machine" className="rounded-xl border border-line bg-surface p-4">
         <h2 className="text-title font-semibold">Connect a machine</h2>
-        {command ? (
+        {viewer.orgId === SAMPLE_ORG_ID ? (
+          <p className="mt-1 text-muted">
+            Machines connect to an org of your own, not to the sample data. <Link href="/welcome" className="text-accent hover:underline">Set up your org</Link> first,
+            and the install command appears here.
+          </p>
+        ) : command ? (
           <>
             <p className="mb-3 mt-1 text-muted">
               One command, on each machine you work from. It finds Claude Code and Codex, points them at the router, and registers the account each is

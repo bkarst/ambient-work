@@ -1,6 +1,6 @@
 # A stand-in model provider, so the stack runs end to end with no provider key and nothing billed:
 #   docker compose -f compose.yaml -f compose.stub.yaml up --build
-# It also loads the development seed (the Acme org and three people), which the fixed development
+# It also loads the sample data (the Acme org and its people), which the fixed development
 # keys (accepted in this stack only) and deploy/smoke.sh expect, so the first-run steps in the
 # dashboard are already done. Jira, monday.com and GitHub are in-process fakes (AMBIENT_PMS_FAKE),
 # with the fake Jira connected.

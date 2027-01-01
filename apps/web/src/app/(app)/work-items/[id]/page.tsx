@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { clearPushLockAction } from "@/app/settings-actions";
 import { Avatar, StatusDot } from "@/components/bits";
+import { OutsideLink } from "@/components/outside-link";
 import { RowAction } from "@/components/settings-form";
 import { clock, money, STATUS_LABEL, tokens, TOOL_LABEL } from "@/lib/format";
 import { getWorkItem } from "@/lib/work-item-queries";
@@ -29,7 +30,7 @@ export default async function WorkItemPage({ params }: { params: Promise<{ id: s
         </h1>
         <p className="mt-1 text-meta text-muted">
           {w.deleted ? "Deleted in the tool" : (w.statusLabel ?? w.statusCategory)}
-          {w.assignees.length ? ` · ${w.assignees.join(", ")}` : ""} · <a href={w.url} className="text-accent hover:underline">Open in {TOOL_LABEL[w.tool]}</a>
+          {w.assignees.length ? ` · ${w.assignees.join(", ")}` : ""} · <OutsideLink href={w.url} className="text-accent hover:underline">Open in {TOOL_LABEL[w.tool]}</OutsideLink>
         </p>
       </header>
 

@@ -137,7 +137,7 @@ repository's topics should say so, and should not use the words "open source".
   The steps after the storage container have never run, so the next push may still find something.
   The other two jobs pass.
 - [ ] **Pick a summarizer model anyone can use.** The default is `muse-spark-1.3-contributor`, which
-  needs `MUSE_API_KEY` (`services/worker/src/config.ts:91`, `.env.example:49`,
+  needs `MUSE_API_KEY` (`services/worker/src/config.ts:93`, `.env.example:21`,
   `compose.yaml:168`). Most self-hosters cannot get that model. Either leave summaries off until a
   model is named, or default to one any deployment can reach through the proxy, and document the
   choice.
@@ -180,7 +180,7 @@ repository's topics should say so, and should not use the words "open source".
 - [ ] **A self-hosting guide** (`docs/self-hosting.md`). It should cover:
   - Running the stack with Compose.
   - The secrets it generates, and backing up the payload master key.
-  - Registering your own Jira and monday.com OAuth apps. Today `README.md:120`, `.env.example:35`
+  - Registering your own Jira and monday.com OAuth apps. Today `README.md:120`, `.env.example:31`
     and `AGENTS.md:69` call them "Ambiently's OAuth apps", as if a vendor ran them.
   - Reaching the router from developer machines over TLS.
   - The webhook tunnel.

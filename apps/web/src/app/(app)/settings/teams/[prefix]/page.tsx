@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { acceptTieAction, addRepoAction, removeMemberAction, removeRepoAction, reviewUnlinkAction, setMemberAction, setPushTargetAction, tieRepoAction, untieRepoAction, updateTeamAction } from "@/app/settings-actions";
+import { OutsideLink } from "@/components/outside-link";
 import { ActionForm, RowAction } from "@/components/settings-form";
 import { clock, TOOL_LABEL } from "@/lib/format";
 import { cell, field, label } from "@/lib/form-styles";
@@ -178,7 +179,7 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ p
               <li key={`${l.taskKey}:${l.workItemId}`} className="flex flex-wrap items-center gap-3 border-b border-line py-1.5 text-body last:border-0">
                 <Link href={`/board?task=${l.taskKey}`} className="font-mono text-meta text-muted hover:text-ink">{l.taskKey}</Link>
                 <span className="min-w-0 flex-1 truncate text-ink">{l.taskTitle}</span>
-                <span className="text-meta text-muted">→ <a href={l.url} className="font-mono hover:underline">{l.reference}</a> {l.itemTitle}</span>
+                <span className="text-meta text-muted">→ <OutsideLink href={l.url} className="font-mono hover:underline">{l.reference}</OutsideLink> {l.itemTitle}</span>
                 <span className="text-meta text-faint">{l.how} · {clock(l.at)}</span>
                 <RowAction action={reviewUnlinkAction.bind(null, l.taskKey, l.workItemId)}>Not this work item</RowAction>
               </li>

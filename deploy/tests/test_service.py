@@ -42,6 +42,13 @@ class DotenvTest(unittest.TestCase):
                 {"AMBIENT_A": "one", "AMBIENT_B": "two words", "AMBIENT_C": "single # not a comment", "AMBIENT_D": "value", "AMBIENT_E": "", "AMBIENT_F": "spaced"},
             )
 
+    def test_env_wins_over_the_committed_config(self) -> None:
+        with tempfile.TemporaryDirectory() as repo, mock.patch.object(service, "REPO", Path(repo)):
+            (Path(repo) / "config.env").write_text("AMBIENT_A=committed\nAMBIENT_B=committed\n", encoding="utf-8")
+            self.assertEqual(service.dotenv(), {"AMBIENT_A": "committed", "AMBIENT_B": "committed"})
+            (Path(repo) / ".env").write_text("AMBIENT_B=mine\nAMBIENT_C=secret\n", encoding="utf-8")
+            self.assertEqual(service.dotenv(), {"AMBIENT_A": "committed", "AMBIENT_B": "mine", "AMBIENT_C": "secret"})
+
     def test_no_env_file_is_no_values(self) -> None:
         with tempfile.TemporaryDirectory() as repo, mock.patch.object(service, "REPO", Path(repo)):
             self.assertEqual(service.dotenv(), {})

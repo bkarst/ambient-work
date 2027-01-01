@@ -17,7 +17,6 @@ title, status and cost, shown on a Kanban board. Spec: [`spec/ambiently-spec.md`
 Needs Node 22+, pnpm, Python 3.11+ with uv, and Postgres and Redis on localhost.
 
 ```sh
-cp .env.example .env                 # then fix AMBIENT_PAYLOAD_DIR
 createdb ambient_work
 pnpm install
 pnpm db:migrate && pnpm db:seed
@@ -26,6 +25,54 @@ pnpm dev:worker                      # terminal 1
 pnpm dev:web                         # terminal 2 → http://localhost:4100
 pnpm replay --pace 300               # terminal 3: scripted agent sessions; watch the board move
 ```
+
+### Settings
+
+- **`config.env`** is committed and holds every setting that is not secret: the database, Redis, where
+  payloads go, the summarizer's model.
+- **`.env`** is never committed. It holds keys and tokens, and what belongs to one machine or account,
+  such as the webhook domain. You can start without one; `cp .env.example .env` when you need it.
+
+Both use the same names. A value in `.env` wins over `config.env`, so change a setting for yourself in
+`.env` and for everyone in `config.env`. Docker Compose reads `.env` but not `config.env`.
+
+### Sample data
+
+From a fresh pull, with Postgres running and no `.env`, this sets up the database and fills it:
+
+```sh
+pnpm install && (createdb ambient_work 2>/dev/null; pnpm db:migrate) && pnpm db:seed
+pnpm dev:web                         # http://localhost:4100
+```
+
+You get a dashboard in use: a made-up company with four teams, eight people and about 60 tasks in every
+state, with their summaries, costs, history and Jira links. All of it is invented, loading it calls no
+model, and its dates count back from today.
+
+The command is safe to run again. What `pnpm db:seed` does depends on what the database holds:
+
+| The database has | `pnpm db:seed` |
+| --- | --- |
+| no org | loads the sample data |
+| the sample data | changes nothing; `pnpm db:reset` reloads it with today's dates |
+| an org of your own | leaves the sample data out and your org alone |
+
+The database is `postgres://localhost:5432/ambient_work`, from `config.env`, unless
+`AMBIENT_DATABASE_URL` is set in `.env` or the shell.
+
+- **Already use Ambiently on this machine?** Run `pnpm install && pnpm sample` instead. It keeps the
+  sample in a database of its own (`ambient_work_sample`), loads it afresh each time and opens a
+  dashboard on it at http://127.0.0.1:4101.
+- **Skip the seed** and the dashboard opens on its first-run screen, which offers the same data behind
+  "Explore with sample data".
+- **Set up your own org** from the banner on any page, or at `/welcome`. That deletes the sample.
+- **`pnpm db:reset`** empties the database first. It refuses when the database holds an org of your
+  own, unless you add `--force`.
+
+The stories are in `services/worker/src/sample/stories/`: to add a card, describe the session that
+would have produced it.
+
+### Scripted sessions and the dev proxy
 
 `pnpm replay` writes call records straight onto the Redis Stream. To exercise the real proxy and
 callback instead, without spending on a model provider:
@@ -44,16 +91,17 @@ To point a real harness at the dev proxy, use one of the dev keys in `router/dev
 ### Summaries from a real model
 
 Without the proxy and the system key, cards keep their first prompt as the title. With them, the
-summarizer uses `muse-spark-1.3-contributor` unless `AMBIENT_SUMMARIZER_MODEL` names another model:
+summarizer uses the model `AMBIENT_SUMMARIZER_MODEL` names in `config.env`, which also has the proxy's
+address:
 
 ```sh
 MODE=api router/dev-proxy.sh         # needs MUSE_API_KEY in .env
-AMBIENT_PROXY_URL=http://localhost:4000 AMBIENT_SYSTEM_KEY=sk-dev-system pnpm dev:worker
+AMBIENT_SYSTEM_KEY=sk-dev-system pnpm dev:worker
 ```
 
 Any model the dev proxy routes will do, such as the free OpenRouter model (`openrouter/<name>`, with
-`OPEN_ROUTER_API_KEY`): add `AMBIENT_SUMMARIZER_MODEL="openrouter/$OPEN_ROUTER_MODEL_STRING"` after
-`set -a; . ./.env; set +a`.
+`OPEN_ROUTER_API_KEY`): after `. ./config.env`, add
+`AMBIENT_SUMMARIZER_MODEL="openrouter/$OPEN_ROUTER_MODEL_STRING" AMBIENT_SUMMARIZER_REASONING_EFFORT=none`.
 
 The summarizer's own calls come back through the callback like any other. The worker records them as
 overhead (`call.overhead`), with no session or task, but only under the system key: `sk-dev-system`
@@ -116,12 +164,12 @@ pnpm service stop                  # off, now and at login
 pnpm service retry                 # give the worker back what it set aside, once the cause is fixed
 ```
 
-It needs the setup above done once (`.env`, `pnpm install`, `uv sync`, the database), and Postgres
+It needs the setup above done once (`pnpm install`, `uv sync`, the database), and Postgres
 and Redis started at login by something else, such as `brew services start postgresql@15` and
 `brew services start redis`. The worker waits for them and applies migrations each time it starts.
 When the Mac shuts down before Postgres has stopped, Postgres can find its own lock file at the next
 login and refuse to start; while the worker waits, it removes that file (only one written before the
-Mac last started, for the Postgres a launchd agent runs on the port in `.env`) and starts Postgres.
+Mac last started, for the Postgres a launchd agent runs on the port the settings name) and starts Postgres.
 The agents run this checkout as it is on disk; to work on the worker with file watching,
 `pnpm service stop worker` and run `pnpm dev:worker` as usual. `start` records the PATH and the
 architecture node runs as in your shell (x86_64 in a terminal under Rosetta), so the agents load the
@@ -153,7 +201,7 @@ the Xcode Command Line Tools). Its menu opens the dashboard, shows each part's s
 warning, and a notification says what is wrong, while something is down or work stops reaching the
 dashboard: Claude Code hook events stuck on this machine, the forwarder failing, or anything the
 worker set aside after five failed tries. Each connected Jira or monday.com gets a row too, read from
-the worker's metrics (which the service serves on :9465 unless `.env` names another
+the worker's metrics (which the service serves on :9465 unless the settings name another
 `AMBIENT_WORKER_METRICS_PORT`): red while a credential fails, an event was set aside, webhooks have
 gone silent while polling still finds changes, or monday.com's calls for the day are spent. `pnpm service stop menu` removes just the icon, and
 `pnpm service start menu` brings it back.

@@ -5,7 +5,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 import type { FormState } from "@/components/settings-form";
-import { createFirstOrg } from "@/lib/first-run";
+import { createFirstOrg, orgExists } from "@/lib/first-run";
+import { sampleOffered, startWithSample } from "@/lib/sample";
 import { addRepo, SettingsError } from "@/lib/settings-mutations";
 import { AccessError, DEV_USER_COOKIE, devAuthEnabled, getViewer } from "@/lib/viewer";
 
@@ -27,6 +28,20 @@ export async function createOrgAction(_prev: FormState, form: FormData): Promise
   }
   revalidatePath("/", "layout");
   redirect("/welcome");
+}
+
+/** Shows the sample data instead of setting anything up. */
+export async function loadSampleAction(): Promise<FormState> {
+  try {
+    if (!sampleOffered()) throw new SettingsError("The sample data needs the development sign-in, which is off here");
+    if (await orgExists()) throw new SettingsError("This dashboard has already been set up");
+    const { viewerId } = await startWithSample();
+    (await cookies()).set(DEV_USER_COOKIE, viewerId, { httpOnly: true, sameSite: "lax", path: "/" });
+  } catch (err) {
+    return failure(err);
+  }
+  revalidatePath("/", "layout");
+  redirect("/");
 }
 
 /** Maps each repository the form assigns a team to. Fields are named `repo:<owner/name>`. */

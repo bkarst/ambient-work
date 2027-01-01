@@ -24,12 +24,14 @@ export function ActionForm({
   action,
   children,
   submit = "Save",
+  pendingLabel = "Saving…",
   primary = false,
   className = "flex flex-col gap-3",
 }: {
   action: Action;
   children?: React.ReactNode;
   submit?: string;
+  pendingLabel?: string;
   primary?: boolean;
   className?: string;
 }) {
@@ -42,7 +44,7 @@ export function ActionForm({
       {children}
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={button}>
-          {pending ? "Saving…" : submit}
+          {pending ? pendingLabel : submit}
         </button>
         <p aria-live="polite" className={`text-meta ${state.ok ? "text-muted" : "text-attn"}`}>
           {state.message}

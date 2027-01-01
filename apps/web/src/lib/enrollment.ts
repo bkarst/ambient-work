@@ -5,6 +5,7 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import { auditLog, call, membership, org, providerAccount, team, user } from "@ambiently/db";
+import { SAMPLE_ORG_ID } from "@ambiently/db/constants";
 import { AttributionError, reattribute } from "@ambiently/worker/attribution";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -62,6 +63,8 @@ export async function enroll(input: z.input<typeof enrollSchema>) {
     return await db.transaction(async (tx) => {
       const [o] = await tx.select({ id: org.id }).from(org).orderBy(asc(org.createdAt)).limit(1);
       if (!o) throw new EnrollError("The dashboard has not been set up yet; open it and finish the first-run steps");
+      // Real work recorded there would be deleted with the sample.
+      if (o.id === SAMPLE_ORG_ID) throw new EnrollError("The dashboard is showing sample data; open it and set up your org first");
       const [first] = await tx.select({ id: team.id, name: team.name }).from(team).where(eq(team.orgId, o.id)).orderBy(asc(team.createdAt)).limit(1);
       if (!first) throw new EnrollError("The org has no team yet; an admin has to create one first");
 

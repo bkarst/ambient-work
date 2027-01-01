@@ -8,18 +8,23 @@ import { ActionForm } from "@/components/settings-form";
 import { installCommand } from "@/lib/enrollment";
 import { orgExists, repoProposals } from "@/lib/first-run";
 import { cell, field, label } from "@/lib/form-styles";
+import { sampleOffered, showingSample } from "@/lib/sample";
 import { getViewer, isOrgAdmin } from "@/lib/viewer";
-import { createOrgAction, mapReposAction } from "./actions";
+import { createOrgAction, loadSampleAction, mapReposAction } from "./actions";
 
 export const metadata: Metadata = { title: "Welcome" };
 
 const card = "rounded-xl border border-line bg-surface p-5";
 
-function CreateOrg() {
+function CreateOrg({ replacesSample }: { replacesSample: boolean }) {
   return (
     <section aria-label="Create your org" className={card}>
       <h2 className="text-title font-semibold">Create your org</h2>
-      <p className="mb-4 mt-1 text-muted">Nothing is set up yet. You become the owner; everyone else is added as their agents connect.</p>
+      <p className="mb-4 mt-1 text-muted">
+        {replacesSample
+          ? "This deletes the sample data, with anything you tried out in it. You become the owner; everyone else is added as their agents connect."
+          : "Nothing is set up yet. You become the owner; everyone else is added as their agents connect."}
+      </p>
       <ActionForm action={createOrgAction} submit="Create" primary>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={`${label} sm:col-span-2`}>
@@ -48,13 +53,34 @@ function CreateOrg() {
   );
 }
 
+function ExploreSample() {
+  return (
+    <section aria-label="Look around first" className={card}>
+      <h2 className="text-title font-semibold">Or look around first</h2>
+      <p className="mb-4 mt-1 text-muted">
+        Opens the dashboard on a made-up company: four teams and about 60 tasks, from planned to deployed, with their summaries, costs and history.
+        Nothing in it is real, no model is called, and creating your org later removes it.
+      </p>
+      <ActionForm action={loadSampleAction} submit="Explore with sample data" pendingLabel="Loading, about 15 seconds…" />
+    </section>
+  );
+}
+
 export default async function WelcomePage() {
-  if (!(await orgExists())) {
+  const sample = await showingSample();
+  if (sample || !(await orgExists())) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-16">
         <DevSignInNotice framed />
         <h1 className="text-title font-semibold">Welcome to Ambiently</h1>
-        <CreateOrg />
+        <CreateOrg replacesSample={sample} />
+        {sample ? (
+          <p>
+            <Link href="/" className="text-accent">Back to the sample data</Link>
+          </p>
+        ) : (
+          sampleOffered() && <ExploreSample />
+        )}
       </main>
     );
   }

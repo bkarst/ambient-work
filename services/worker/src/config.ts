@@ -1,6 +1,8 @@
 // The worker's settings, read from the environment once at start. Nothing else in the worker
-// reads process.env. Names are prefixed AMBIENT_ because LiteLLM loads the same .env file and
-// takes bare names such as DATABASE_URL or AWS_* for itself.
+// reads process.env, which the package scripts fill from config.env (committed) and .env (secrets, which
+// wins). Names are prefixed AMBIENT_ because LiteLLM loads the same .env file and takes bare names such
+// as DATABASE_URL or AWS_* for itself.
+import { resolve } from "node:path";
 import type { OAuthApps } from "./integrations/oauth";
 import { z } from "zod";
 
@@ -97,7 +99,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     stream: e.AMBIENT_STREAM ?? DEFAULT_STREAM,
     payloads: {
       bucket: e.AMBIENT_PAYLOAD_S3,
-      dir: e.AMBIENT_PAYLOAD_DIR,
+      // A relative path starts at the repository root, as in the callback's settings.py: the two must agree.
+      dir: e.AMBIENT_PAYLOAD_DIR && resolve(import.meta.dirname, "../../..", e.AMBIENT_PAYLOAD_DIR),
       s3: { endpoint: e.AMBIENT_S3_ENDPOINT, region: e.AMBIENT_S3_REGION ?? "us-east-1", accessKeyId: e.AMBIENT_S3_ACCESS_KEY_ID, secretAccessKey: e.AMBIENT_S3_SECRET_ACCESS_KEY },
       masterKey: e.AMBIENT_PAYLOAD_MASTER_KEY,
     },

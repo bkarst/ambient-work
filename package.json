@@ -7,11 +7,12 @@
     "dev:worker": "pnpm --filter @ambiently/worker dev",
     "db:generate": "pnpm --filter @ambiently/db generate",
     "db:migrate": "pnpm --filter @ambiently/db migrate",
-    "db:seed": "pnpm --filter @ambiently/db seed",
+    "db:seed": "pnpm --filter @ambiently/worker seed",
     "replay": "pnpm --filter @ambiently/worker replay",
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
-    "db:reset": "pnpm --filter @ambiently/db reset",
+    "db:reset": "pnpm --filter @ambiently/worker seed --reset",
+    "sample": "pnpm --filter @ambiently/worker sample",
     "kill-switch": "pnpm --filter @ambiently/db kill-switch",
     "service": "deploy/ambiently"
   }

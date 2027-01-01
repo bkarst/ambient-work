@@ -29,7 +29,8 @@ export interface SimOptions {
 
 type Obj = Record<string, unknown>;
 
-const PRICES: Record<string, [input: number, output: number]> = {
+/** Dollars per million tokens, for the models the scripted sessions use. */
+export const PRICES: Record<string, [input: number, output: number]> = {
   "claude-sonnet-5-5": [3, 15],
   "claude-haiku-4-5": [1, 5],
   "gpt-5.2-codex": [1.75, 14],

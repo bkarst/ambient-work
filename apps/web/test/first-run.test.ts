@@ -1,5 +1,6 @@
 // First run: creating the org, and proposing the repository map from what the router has seen.
 import { auditLog, membership, org, session, team, teamRepo, user } from "@ambiently/db";
+import { SAMPLE_ORG_ID } from "@ambiently/db/constants";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";
@@ -8,6 +9,7 @@ import { seed } from "../../../packages/db/src/seed";
 import { db, pg } from "@/lib/db";
 import { enroll } from "@/lib/enrollment";
 import { createFirstOrg, orgExists, repoProposals } from "@/lib/first-run";
+import { showingSample, startWithSample } from "@/lib/sample";
 import { SettingsError } from "@/lib/settings-mutations";
 import { AccessError, type Viewer } from "@/lib/viewer";
 
@@ -53,6 +55,40 @@ describe("a deployment nobody has set up", () => {
     const [bo] = await db.select().from(user).where(eq(user.email, "bo@northwind.test"));
     const [t] = await db.select().from(team);
     expect(bo.defaultTeamId).toBe(t.id);
+  });
+});
+
+describe("a dashboard showing the sample data", () => {
+  it("fills an empty deployment, and says who to look at it as", async () => {
+    expect(await showingSample()).toBe(false);
+    const { viewerId } = await startWithSample();
+    expect(await showingSample()).toBe(true);
+    const [dana] = await db.select().from(user).where(eq(user.id, viewerId));
+    expect(dana).toMatchObject({ name: "Dana Okafor", orgRole: "admin", orgId: SAMPLE_ORG_ID });
+  }, 60_000);
+
+  it("gives way to the first real org, which nobody can then replace", async () => {
+    await seed(db, { id: SAMPLE_ORG_ID });
+    const { userId } = await createFirstOrg(first);
+    expect(await showingSample()).toBe(false);
+    expect((await db.select().from(org)).map((o) => o.name)).toEqual(["Northwind"]);
+    expect((await db.select().from(user)).map((u) => u.id)).toEqual([userId]);
+    await expect(createFirstOrg({ ...first, orgName: "Someone else", email: "eve@elsewhere.test" })).rejects.toThrow(SettingsError);
+    await expect(startWithSample()).rejects.toThrow(/Northwind/);
+    expect(await db.$count(org)).toBe(1);
+  });
+
+  it("keeps the sample when the form is refused", async () => {
+    await seed(db, { id: SAMPLE_ORG_ID });
+    await expect(createFirstOrg({ ...first, keyPrefix: "1" })).rejects.toThrow(ZodError);
+    expect(await showingSample()).toBe(true);
+  });
+
+  it("takes no one's machine: what it recorded would be deleted with the sample", async () => {
+    await seed(db, { id: SAMPLE_ORG_ID });
+    const people = await db.$count(user);
+    await expect(enroll({ email: "bo@northwind.test", accounts: [{ provider: "anthropic", accountId: "acct-bo-1" }] })).rejects.toThrow(/sample data/);
+    expect(await db.$count(user)).toBe(people);
   });
 });
 

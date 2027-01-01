@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -138,6 +139,8 @@ async def test_request_path_work_stays_under_two_milliseconds(tmp_path):
 def test_settings_choose_where_bodies_are_staged(tmp_path):
     assert Settings.from_env({}).stager() is None
     assert Settings.from_env({"AMBIENT_PAYLOAD_DIR": "  "}).stager() is None
+    # A relative directory starts at the repository root, wherever the proxy was started.
+    assert Settings.from_env({"AMBIENT_PAYLOAD_DIR": "var/payloads"}).payload_dir == Path(__file__).resolve().parents[2] / "var/payloads"
     directory = Settings.from_env({"AMBIENT_PAYLOAD_DIR": str(tmp_path), "AMBIENT_STREAM": "ambient:test", "AMBIENT_CALLBACK_METRICS_PORT": "9464"})
     assert isinstance(directory.stager(), DirectoryStager) and (directory.stream, directory.metrics_port) == ("ambient:test", 9464)
     # A bucket wins over a directory.

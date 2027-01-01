@@ -5,6 +5,7 @@ var/
 .git/
 **/node_modules/
 **/.next/
+**/.next-sample/
 router/
 spec/
 *.md

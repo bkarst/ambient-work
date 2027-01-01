@@ -2,6 +2,13 @@
 export const TASK_STATUSES = ["planned", "in_progress", "tested", "completed", "deployed"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/**
+ * The org that holds the sample data (services/worker/src/sample). Its id is fixed, so that the
+ * dashboard can say what it is showing and replace it with a real org, and nothing else can be
+ * mistaken for it.
+ */
+export const SAMPLE_ORG_ID = "5a3b1e00-0000-4000-8000-000000000001";
+
 /** `cursor` is captured only through its hooks: its agent's requests leave from Cursor's servers, never through the router. */
 export type Harness = "claude_code" | "codex" | "opencode" | "cursor" | "other";
 

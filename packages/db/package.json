@@ -6,15 +6,15 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
-    "./constants": "./src/constants.ts"
+    "./constants": "./src/constants.ts",
+    "./migrate": "./src/migrate.ts",
+    "./seed": "./src/seed.ts"
   },
   "scripts": {
     "generate": "drizzle-kit generate",
-    "migrate": "tsx --env-file-if-exists=../../.env src/migrate.ts",
-    "seed": "tsx --env-file-if-exists=../../.env src/seed.ts",
+    "migrate": "tsx --env-file-if-exists=../../config.env --env-file-if-exists=../../.env src/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "reset": "tsx --env-file-if-exists=../../.env src/reset.ts",
-    "kill-switch": "tsx --env-file-if-exists=../../.env src/kill-switch.ts"
+    "kill-switch": "tsx --env-file-if-exists=../../config.env --env-file-if-exists=../../.env src/kill-switch.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.3",

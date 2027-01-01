@@ -3,6 +3,7 @@
 // router has already seen is used to propose which team each repository belongs to.
 import "server-only";
 import { auditLog, membership, org, session, team, teamRepo, user, DEFAULT_AUTO_STATUS_RULES } from "@ambiently/db";
+import { removeSample } from "@ambiently/worker/sample/remove";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
@@ -23,7 +24,8 @@ export const firstOrgSchema = z.object({
 });
 
 /**
- * Creates the org, its owner and its first team. Works exactly once: whoever opens a fresh
+ * Creates the org, its owner and its first team, in place of the sample data if that is what is
+ * here. Works exactly once: whoever opens a fresh
  * deployment first owns it, as with most software one hosts oneself, so the dashboard should not
  * be reachable by strangers before this is done.
  */
@@ -32,6 +34,8 @@ export async function createFirstOrg(input: z.input<typeof firstOrgSchema>): Pro
   return db.transaction(async (tx) => {
     // Two people submitting the form at the same moment must not both become owners.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('ambient-work:first-org', 0))`);
+    // Only ever the sample: any other org is someone's work.
+    await removeSample(tx);
     if ((await tx.$count(org)) > 0) throw new SettingsError("This dashboard has already been set up");
     const [o] = await tx.insert(org).values({ name: data.orgName }).returning();
     const [t] = await tx.insert(team).values({ orgId: o.id, name: data.teamName, keyPrefix: data.keyPrefix, autoStatusRules: DEFAULT_AUTO_STATUS_RULES }).returning();
