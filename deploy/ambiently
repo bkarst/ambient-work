@@ -25,6 +25,10 @@ stopped can leave behind to keep Postgres from starting again (see `stale_lock`)
 `start` records the PATH it is run with and the architecture node runs as, so the agents find the
 same node, pnpm and uv and load the same native modules. Run it again after changing either. Needs
 Python 3.8 or later and nothing else.
+
+With AMBIENT_DASHBOARD_ONLY=1 in config.env or .env, `start` runs the dashboard and nothing else: it turns
+the other parts and the menu bar item off, now and at login, and the dashboard applies the migrations. Run
+`start` again after changing the setting, either way.
 """
 
 from __future__ import annotations
@@ -84,6 +88,11 @@ MENU = "menu"
 MENU_SOURCE = REPO / "deploy" / "menu-bar.swift"
 APP = Path.home() / "Library" / "Application Support" / "ambient-work" / "Ambient Work.app"
 MENU_BINARY = APP / "Contents" / "MacOS" / "Ambient Work"
+# At 1, only the dashboard runs, and it takes nothing in (apps/web/src/lib/dashboard-only.ts).
+DASHBOARD_ONLY = "AMBIENT_DASHBOARD_ONLY"
+# The setting that sends an agent's requests to this proxy, as the install command writes it for each.
+AGENT_SETTINGS = {"Claude Code": ".claude/settings.json", "Codex": ".codex/config.toml", "OpenCode": ".config/opencode/opencode.json"}
+ON_PROXY = re.compile(r'(?:ANTHROPIC_BASE_URL|base_url|baseURL)"?\s*[:=]\s*"https?://(?:localhost|127\.0\.0\.1):%d\b' % PORTS["proxy"])
 # Node's names for the architectures (process.arch), and what `arch` calls them.
 ARCH = {"x64": "x86_64", "arm64": "arm64"}
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -187,8 +196,15 @@ def tunnel_command(url: str) -> List[str]:
             "--inspect=false", "--log", "stdout", "--log-format", "logfmt", "--log-level", "info"]
 
 
+def dashboard_only(env: Dict[str, str]) -> bool:
+    return env.get(DASHBOARD_ONLY, "").strip() == "1"
+
+
 def service_parts(env: Dict[str, str]) -> Tuple[str, ...]:
-    """The parts launchd runs: the three, and the tunnel while .env wants one or its agent is still installed."""
+    """The parts launchd runs: the three, and the tunnel while .env wants one or its agent is still installed.
+    With the dashboard only, that one, and any other whose agent is still installed."""
+    if dashboard_only(env):
+        return tuple(part for part in PARTS + (TUNNEL,) if part == "web" or installed(part))
     return PARTS + ((TUNNEL,) if tunnel_url(env) or installed(TUNNEL) else ())
 
 
@@ -200,6 +216,12 @@ def postgres_address(env: Dict[str, str]) -> Address:
     if not host or host.startswith("/"):
         return f"{host or '/tmp'}/.s.PGSQL.{port}"
     return (host, port)
+
+
+def needed(env: Dict[str, str]) -> Dict[str, Address]:
+    """What has to answer before the parts can work. The dashboard needs Postgres alone."""
+    services = {"Postgres": postgres_address(env)}
+    return services if dashboard_only(env) else {**services, "Redis": redis_address(env)}
 
 
 def redis_url(env: Dict[str, str]) -> urllib.parse.ParseResult:
@@ -415,9 +437,12 @@ def hook_backlog() -> Dict[str, Any]:
     return connect.hook_backlog(FORWARDER.parent)
 
 
-def hooks_row(backlog: Dict[str, Any]) -> Dict[str, str]:
-    """The forwarder's queue as a row. Stuck or failing is trouble: no Claude Code work reaches the dashboard."""
+def hooks_row(backlog: Dict[str, Any], listening: bool = True) -> Dict[str, str]:
+    """The forwarder's queue as a row. Stuck or failing is trouble: no Claude Code work reaches the dashboard.
+    When the dashboard is not listening, by choice, waiting is all the events can do."""
     n = backlog["waiting"]
+    if not listening:
+        return {"name": "hooks", "state": "not listening", "level": "yellow", "detail": f"{n} Claude Code event{'' if n == 1 else 's'} kept on this machine until {DASHBOARD_ONLY} is off", "note": ""}
     if backlog["stuck"]:
         since = time.strftime("%b %d %H:%M", time.localtime(backlog["oldest"]))
         return {"name": "hooks", "state": f"{n} stuck", "level": "red", "detail": f"Claude Code events waiting since {since}: the dashboard has taken none since",
@@ -637,7 +662,8 @@ def agent_plist(part: str, mode: str) -> bytes:
     arch = node_arch()
     spec: Dict[str, Any] = {
         "Label": label(part),
-        "ProgramArguments": [str(SCRIPT), "run", part] + (["--arch", ARCH[arch]] if arch else []),
+        # The last is not read: it makes the agent differ, so `start` restarts the dashboard when the setting changed.
+        "ProgramArguments": [str(SCRIPT), "run", part] + (["--arch", ARCH[arch]] if arch else []) + (["--dashboard-only"] if part == "web" and dashboard_only(dotenv()) else []),
         "WorkingDirectory": str(REPO),
         "EnvironmentVariables": env,
         "RunAtLoad": True,
@@ -873,8 +899,11 @@ def tunnel_row(url: Optional[str], state: Optional[Dict[str, str]], lines: List[
     return row("failing", "red", reason or "ngrok refused the tunnel", "pnpm service logs tunnel")
 
 
-def postgres_row(address: Address) -> Dict[str, str]:
-    """Postgres's row: up, or down and why, when the reason is a lock file the worker will clear."""
+def postgres_row(address: Address, only: bool = False) -> Dict[str, str]:
+    """Postgres's row: up, or down and why, when the reason is a lock file the worker will clear (or the
+    dashboard, when it runs alone)."""
+    who, part = ("dashboard", "web") if only else ("worker", "worker")
+
     def row(state: str, level: str, detail: str, note: str = "") -> Dict[str, str]:
         return {"name": "postgres", "state": state, "level": level, "detail": detail, "note": note}
 
@@ -883,8 +912,8 @@ def postgres_row(address: Address) -> Dict[str, str]:
     stale = stale_lock(address, boot_time())
     if stale:
         return row("down", "red", f"{stale[1]} is left from before the Mac restarted, so it cannot start",
-                   "The worker removes it while it waits for Postgres; pnpm service restart worker if it is not waiting.")
-    return row("down", "red", f"nothing answers at {shown(address)}; the worker waits for it")
+                   f"The {who} removes it while it waits for Postgres; pnpm service restart {part} if it is not waiting.")
+    return row("down", "red", f"nothing answers at {shown(address)}; the {who} waits for it")
 
 
 class Paint:
@@ -900,12 +929,13 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
     """A row for each part, then Postgres, Redis, the hook forwarder and the menu bar item: its state, a
     level (green, yellow or red), a detail, and for a part in trouble a note from its log."""
     env = dotenv()
+    only = dashboard_only(env)
     rows: List[Dict[str, str]] = []
 
     def row(name: str, state: str, level: str, detail: str = "", note: str = "") -> None:
         rows.append({"name": name, "state": state, "level": level, "detail": detail, "note": note})
 
-    for part in PARTS:
+    for part in (p for p in PARTS if p in specs):
         state = job(part)
         port = PORTS.get(part)
         if not state:
@@ -941,19 +971,20 @@ def check(specs: Dict[str, Optional[Dict[str, Any]]]) -> List[Dict[str, str]]:
         pid = (state or {}).get("pid")
         rows.append(tunnel_row(tunnel_url(env), state, this_run(TUNNEL, pid) if pid else this_run(TUNNEL), f"running {uptime(pid)}".strip() if pid else ""))
 
-    rows.append(postgres_row(postgres_address(env)))
-    rd = redis_address(env)
-    try:
-        undone, _ = waiting(env)
-        row("redis", "up", "green", f"{shown(rd)}, {undone} call record{'' if undone == 1 else 's'} waiting for the worker")
-        count, latest = set_aside(env)
-        if count:
-            rows.append(set_aside_row(count, latest))
-    except (OSError, RedisError) as e:
-        row("redis", "down", "red", f"{shown(rd)}: {e}" if reachable(rd) else f"nothing answers at {shown(rd)}")
+    rows.append(postgres_row(postgres_address(env), only))
+    if not only:
+        rd = redis_address(env)
+        try:
+            undone, _ = waiting(env)
+            row("redis", "up", "green", f"{shown(rd)}, {undone} call record{'' if undone == 1 else 's'} waiting for the worker")
+            count, latest = set_aside(env)
+            if count:
+                rows.append(set_aside_row(count, latest))
+        except (OSError, RedisError) as e:
+            row("redis", "down", "red", f"{shown(rd)}: {e}" if reachable(rd) else f"nothing answers at {shown(rd)}")
 
     if (FORWARDER / "hooks.json").exists():
-        rows.append(hooks_row(hook_backlog()))
+        rows.append(hooks_row(hook_backlog(), listening=not only))
 
     worker = job("worker")
     if worker and "pid" in worker:
@@ -995,7 +1026,9 @@ def show(rows: List[Dict[str, str]], specs: Dict[str, Optional[Dict[str, Any]]])
     on = [part for part in specs if specs[part]]
     where = str(REPO).replace(str(Path.home()), "~", 1)
     mode = installed_mode()
-    print(f"Ambiently in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs["proxy"] else ""))
+    print(f"Ambiently in {where}: " + (f"starts at login ({', '.join(on)})" if on else "off") + (f", proxy in {mode} mode" if mode and specs.get("proxy") else ""))
+    if dashboard_only(dotenv()):
+        print(paint(f"Dashboard only ({DASHBOARD_ONLY}): nothing new is recorded." + (" pnpm service start turns the rest off." if on not in ([], ["web"]) else ""), "yellow"))
     elsewhere = {spec["ProgramArguments"][0] for spec in specs.values() if spec and spec.get("ProgramArguments", [""])[0] != str(SCRIPT)}
     for other in elsewhere:
         print(paint(f"The agents run {other}, not this script. `pnpm service start` here moves them to it.", "yellow"))
@@ -1022,10 +1055,48 @@ def chosen(names: List[str], menu: bool = False) -> List[str]:
     return [part for part in known if part in names] or list(known)
 
 
+def to_run(names: List[str], menu: bool = False) -> List[str]:
+    """The parts `start` and `restart` act on: those `chosen`, or the dashboard alone when that is the setting."""
+    if not dashboard_only(dotenv()):
+        return chosen(names, menu)
+    others = [name for name in names if name != "web"]
+    if others:
+        raise Problem(f"Only the dashboard runs while {DASHBOARD_ONLY} is 1 in config.env or .env, so not {', '.join(others)}. Set it to 0 first.")
+    return ["web"]
+
+
+def agents_on_proxy() -> List[str]:
+    """The coding agents on this Mac whose own settings send their requests to this proxy."""
+    found = []
+    for name, path in AGENT_SETTINGS.items():
+        try:
+            text = (FORWARDER.parent / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if ON_PROXY.search(text):
+            found.append(name)
+    return found
+
+
+def leave_only_dashboard() -> None:
+    """Turns every other part off, now and at login, and says what that stops."""
+    mode = installed_mode()
+    others = [part for part in PARTS + (TUNNEL, MENU) if part != "web" and (job(part) is not None or plist_path(part).exists())]
+    remove(others)
+    if others:
+        # `start` puts the proxy in subscription mode unless told otherwise, and the mode decides who pays.
+        names = [f"proxy ({mode} mode)" if part == "proxy" and mode else part for part in others]
+        print(f"Dashboard only: turned off {', '.join(names)}, now and at login.", flush=True)
+    agents = agents_on_proxy()
+    if agents:
+        print(f"{' and '.join(agents)} on this Mac still send{'s' if len(agents) == 1 else ''} requests to the proxy, which is off, so they will fail. "
+              "`python3 installer/connect.py disconnect` puts every agent here back on its own settings; the install command connects them again.", flush=True)
+
+
 def preflight(parts: List[str]) -> None:
     """Everything a part needs before launchd can usefully start it, reported together."""
     problems = []
-    hints = {"node": "Node 22 or later (brew install node)", "pnpm": "pnpm (corepack enable pnpm)", "uv": "uv (brew install uv)"}
+    hints = {"node": "Node 22 or later (brew install node)", "pnpm": "pnpm (corepack enable pnpm)", **({"uv": "uv (brew install uv)"} if "proxy" in parts else {})}
     for tool, hint in hints.items():
         if not shutil.which(tool):
             problems.append(f"{tool} is not on the PATH. Install {hint}, then run this again from a shell that finds it.")
@@ -1061,6 +1132,9 @@ def start(parts: List[str], mode: Optional[str]) -> int:
     services = [part for part in parts if part != MENU]
     if services:
         preflight(services)
+    only = dashboard_only(dotenv())
+    if only:
+        leave_only_dashboard()
     mode = mode or installed_mode() or "subscription"
     changed = []
     for part in services:
@@ -1076,12 +1150,12 @@ def start(parts: List[str], mode: Optional[str]) -> int:
             print("Already on.\n")
         return status()
 
-    env = dotenv()
-    missing = [name for name, address in (("Postgres", postgres_address(env)), ("Redis", redis_address(env))) if not reachable(address)]
+    missing = [name for name, address in needed(dotenv()).items() if not reachable(address)]
+    who, waits = ("dashboard", "web") if only else ("worker", "worker")
     for name in missing:
-        print(f"{name} is not answering. The worker waits for it; start it, and have it start at login too (brew services start ...).")
+        print(f"{name} is not answering. The {who} waits for it; start it, and have it start at login too (brew services start ...).")
     print(f"Starting {', '.join(changed)}. It runs now and at every login.")
-    settle([part for part in changed if not (part == "worker" and missing)], {part: {} for part in changed})
+    settle([part for part in changed if not (part == waits and missing)], {part: {} for part in changed})
     return status()
 
 
@@ -1089,6 +1163,8 @@ def restart(parts: List[str]) -> int:
     off = [part for part in parts if job(part) is None]
     if off:
         raise Problem(f"Not on: {', '.join(off)}. pnpm service start {' '.join(off)} turns it on.")
+    if dashboard_only(dotenv()):
+        leave_only_dashboard()
     before = {part: job(part) or {} for part in parts}
     for part in parts:
         launchctl("kickstart", "-k", target(part))
@@ -1121,10 +1197,14 @@ def settle(parts: List[str], before: Dict[str, Dict[str, str]], seconds: float =
     print()
 
 
-def stop(parts: List[str]) -> int:
+def remove(parts: List[str]) -> None:
     for part in parts:
         unload(part)
         plist_path(part).unlink(missing_ok=True)
+
+
+def stop(parts: List[str]) -> int:
+    remove(parts)
     print(f"Stopped {', '.join(parts)}. Off at login too, until pnpm service start.\n")
     status()
     return 0
@@ -1169,17 +1249,26 @@ def run(part: str, arch: Optional[str]) -> None:
     os.chdir(REPO)
     # `arch` starts the program as that architecture, and what it starts in turn follows.
     as_arch = (lambda cmd: ["/usr/bin/arch", f"-{arch}", shutil.which(cmd[0]) or cmd[0]] + cmd[1:]) if arch else (lambda cmd: cmd)
+    env = dotenv()
+    only = dashboard_only(env)
+    if only and part != "web":
+        print(f"[service] {DASHBOARD_ONLY} is 1, so the {part} does not run; pnpm service start removes this part", flush=True)
+        time.sleep(300)
+        sys.exit(1)
+    if only:
+        # Here too, for a login or a restart after the setting changed without a `start`.
+        leave_only_dashboard()
     if part == "worker":
-        env = dotenv()
         # Its metrics feed the tool rows of `status`; the settings may name another port, or 0 for none.
         os.environ.setdefault("AMBIENT_WORKER_METRICS_PORT", str(worker_metrics_port(env)))
-        wait_for({"Postgres": postgres_address(env), "Redis": redis_address(env)})
+    if part == "worker" or only:
+        wait_for(needed(env))
         migrated = subprocess.run(as_arch(["pnpm", "db:migrate"]))
         if migrated.returncode:
             # launchd starts it again in a few seconds.
             sys.exit(migrated.returncode)
     if part == TUNNEL:
-        if not tunnel_url(dotenv()):
+        if not tunnel_url(env):
             print("[service] AMBIENT_WEBHOOK_URL in .env names no ngrok domain; pnpm service stop tunnel removes this part", flush=True)
             time.sleep(300)
             sys.exit(1)
@@ -1193,7 +1282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="pnpm service", description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", metavar="{start,status,logs,restart,stop,retry}")
     p = commands.add_parser("start", help="on, now and at every login")
-    p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (TUNNEL, MENU)) + " (default: all; the tunnel when .env sets AMBIENT_WEBHOOK_URL)")
+    p.add_argument("parts", nargs="*", metavar="part", help=", ".join(PARTS + (TUNNEL, MENU)) + " (default: all; the tunnel when .env sets AMBIENT_WEBHOOK_URL; web alone with AMBIENT_DASHBOARD_ONLY=1)")
     p.add_argument("--mode", choices=MODES, help="how the proxy reaches model providers (default: as before, else subscription)")
     p = commands.add_parser("status", help="what runs, whether it answers, what waits")
     p.add_argument("--json", action="store_true", help="for the menu bar item")
@@ -1209,6 +1298,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = commands.add_parser("run")
     p.add_argument("part", choices=PARTS + (TUNNEL,))
     p.add_argument("--arch")
+    p.add_argument("--dashboard-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if sys.platform != "darwin":
@@ -1218,11 +1308,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         run(args.part, args.arch)
     try:
         if args.command == "start":
-            return start(chosen(args.parts, menu=True), args.mode)
+            return start(to_run(args.parts, menu=True), args.mode)
         if args.command == "logs":
             return logs(chosen(args.parts), args.follow, args.lines)
         if args.command == "restart":
-            return restart(chosen(args.parts))
+            return restart(to_run(args.parts))
         if args.command == "stop":
             return stop(chosen(args.parts, menu=True))
         if args.command == "retry":

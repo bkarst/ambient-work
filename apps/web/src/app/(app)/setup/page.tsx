@@ -6,6 +6,7 @@ import { createRouterKeyAction, revokeHookTokenAction, revokeRouterKeyAction } f
 import { HarnessBadge } from "@/components/bits";
 import { CopyButton } from "@/components/panel-controls";
 import { RowAction, SecretForm } from "@/components/settings-form";
+import { dashboardOnly } from "@/lib/dashboard-only";
 import { connections, installCommand } from "@/lib/enrollment";
 import { ago } from "@/lib/format";
 import { field, label } from "@/lib/form-styles";
@@ -38,7 +39,9 @@ export default async function SetupPage() {
         <p className="mt-1 text-muted">
           {mine.length
             ? "These agents are connected. Their work shows up on your board under your name."
-            : "No agent on your machines is connected yet. Run the command below and your next session appears on your board."}
+            : dashboardOnly()
+              ? "No agent on your machines is connected."
+              : "No agent on your machines is connected yet. Run the command below and your next session appears on your board."}
         </p>
         {mine.length > 0 && (
           <ul className="mt-3 rounded-xl border border-line bg-surface px-4 py-1">
@@ -92,7 +95,12 @@ export default async function SetupPage() {
 
       <section aria-label="Connect a machine" className="rounded-xl border border-line bg-surface p-4">
         <h2 className="text-title font-semibold">Connect a machine</h2>
-        {viewer.orgId === SAMPLE_ORG_ID ? (
+        {dashboardOnly() ? (
+          <p className="mt-1 text-muted">
+            This dashboard runs on its own, so there is nothing to connect a machine to. Set <span className="font-mono">AMBIENT_DASHBOARD_ONLY</span> to 0 and start
+            the proxy and the worker, and the install command appears here.
+          </p>
+        ) : viewer.orgId === SAMPLE_ORG_ID ? (
           <p className="mt-1 text-muted">
             Machines connect to an org of your own, not to the sample data. <Link href="/welcome" className="text-accent hover:underline">Set up your org</Link> first,
             and the install command appears here.

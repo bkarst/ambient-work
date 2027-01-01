@@ -7,6 +7,7 @@ import { LiveRefresh } from "@/components/live-refresh";
 import { AutoSubmitSelect, Nav } from "@/components/sidebar";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { dashboardOnly } from "@/lib/dashboard-only";
 import { db } from "@/lib/db";
 import { orgExists } from "@/lib/first-run";
 import { trackingPaused } from "@/lib/queries";
@@ -61,6 +62,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <p role="note" className="border-b border-line bg-raised px-6 py-2 text-meta text-ink">
             You are looking at sample data: a made-up company, with nothing real in it.{" "}
             <Link href="/welcome" className="text-accent hover:underline">Set up your own org</Link> to replace it.
+          </p>
+        )}
+        {dashboardOnly() && (
+          <p role="note" className="border-b border-line bg-raised px-6 py-2 text-meta text-ink">
+            Dashboard only: this is what was already recorded. No agent&apos;s work comes in, and nothing is summarized or synced, while{" "}
+            <span className="font-mono">AMBIENT_DASHBOARD_ONLY</span> is on.
           </p>
         )}
         {paused && (

@@ -562,6 +562,15 @@ The board carries its meaning in layout: column position is the status, each car
 
 As built (Oct 6, 2026): Teams and members (without identity-provider groups), the repository map with suggestions, the auto-status rules, the Completed definition, prompt visibility, the Unattributed queue and the audit log. Org admins also add people by hand, with the LiteLLM user that ties traffic to them, until sign-in exists. Each page opens with a sentence on current behavior; previewing the effect of a change before saving is not built. A team admin sees only the teams they administer and the queue for those teams; people and the audit log are for org admins; to anyone else Settings is not there.
 
+### Dashboard only
+
+With `AMBIENT_DASHBOARD_ONLY=1` the dashboard runs by itself, to look at what is already recorded or at the sample data.
+
+- **Nothing runs beside it.** `pnpm service start` leaves out the proxy, the worker, the webhook tunnel and the menu bar item, and turns off any that are on, now and at login. The dashboard applies the migrations in the worker's place, and Redis is not needed.
+- **It takes nothing in.** Hook events, enrollments and deliveries from Jira and monday.com are refused with a 503, before anything is read or stored. The hook forwarder keeps events it could not send, up to its 20 MB, so they arrive once the setting is off. The install line says that the dashboard is not connecting machines, and changes nothing.
+- **It says so.** Every page carries a note, Setup shows no install command, and `pnpm service status` counts the Claude Code events kept on this machine.
+- **Agents pointed at the proxy fail while it is off**, so `start` names the ones on this Mac and how to put them back.
+
 ### Search and command palette
 
 Pressing Cmd+K (Ctrl+K on Windows and Linux) anywhere jumps to a task by key or title, searches tasks, sessions and repositories, and runs actions such as plan a task, move, assign or switch team.

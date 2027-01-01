@@ -308,6 +308,147 @@ class ChosenTest(unittest.TestCase):
             service.chosen(["database"], menu=True)
 
 
+class DashboardOnlyTest(unittest.TestCase):
+    """AMBIENT_DASHBOARD_ONLY=1, against a launchd that only remembers what was loaded. Nothing here
+    reaches the real one, or the real home directory."""
+
+    ON, OFF = {"AMBIENT_DASHBOARD_ONLY": "1"}, {"AMBIENT_DASHBOARD_ONLY": "0"}
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.loaded, self.calls, self.env = {}, [], dict(self.OFF)
+        for name, value in {
+            "AGENTS": self.home / "LaunchAgents", "LOGS": self.home / "Logs", "FORWARDER": self.home / ".ambient-work",
+            "launchctl": self.launchctl, "dotenv": lambda: dict(self.env), "node_arch": lambda: None, "agent_path": lambda: "/usr/bin:/bin",
+            "preflight": lambda parts: None, "reachable": lambda address: True, "settle": lambda parts, before: None, "status": lambda as_json=False: 0,
+            "start_menu": lambda: service.load(service.MENU, b"menu"),
+        }.items():
+            patcher = mock.patch.object(service, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def launchctl(self, verb: str, *args: str) -> subprocess.CompletedProcess:
+        part = args[-1].rsplit("ambient-work.", 1)[-1].replace(".plist", "")
+        self.calls.append((verb, part))
+        if verb == "bootstrap":
+            self.loaded[part] = True
+        elif verb == "bootout":
+            self.loaded.pop(part, None)
+        elif verb == "print":
+            return subprocess.CompletedProcess([], 0 if part in self.loaded else 1, stdout="\tstate = running\n\tpid = 1\n", stderr="")
+        return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+    def cli(self, *args: str) -> tuple:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(service.sys, "platform", "darwin"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = service.main(list(args))
+        return code, out.getvalue() + err.getvalue()
+
+    def at_login(self) -> list:
+        return sorted(p.name.split(".")[1] for p in service.AGENTS.glob("*.plist"))
+
+    def test_start_turns_the_rest_off_and_turning_it_back_brings_everything_back(self) -> None:
+        self.cli("start", "--mode", "api")
+        self.assertEqual(sorted(self.loaded), ["menu", "proxy", "web", "worker"])
+
+        self.env, self.calls = dict(self.ON), []
+        code, said = self.cli("start")
+        self.assertEqual((code, sorted(self.loaded), self.at_login()), (0, ["web"], ["web"]))
+        self.assertIn("turned off proxy (api mode), worker, menu, now and at login", said)
+        # The dashboard reads the setting as it starts, so it has to have been started again.
+        self.assertIn(("bootstrap", "web"), self.calls)
+        self.assertIn("Already on", self.cli("start")[1])
+
+        self.env, self.calls = dict(self.OFF), []
+        self.cli("start")
+        self.assertEqual(sorted(self.loaded), ["menu", "proxy", "web", "worker"])
+        self.assertIn(("bootstrap", "web"), self.calls)
+
+    def test_from_nothing_it_starts_only_the_dashboard(self) -> None:
+        self.env = {**self.ON, "AMBIENT_WEBHOOK_URL": TunnelTest.URL}
+        self.cli("start")
+        self.assertEqual(sorted(self.loaded), ["web"])
+
+    def test_naming_another_part_is_refused_but_stopping_one_still_on_is_not(self) -> None:
+        self.cli("start")
+        self.env = dict(self.ON)
+        for command in ("start", "restart"):
+            code, said = self.cli(command, "worker")
+            self.assertEqual(code, 1)
+            self.assertIn("Only the dashboard runs while AMBIENT_DASHBOARD_ONLY is 1", said)
+        self.assertIn("worker", self.loaded)
+        self.cli("stop", "worker")
+        self.assertNotIn("worker", self.loaded)
+
+    def ran(self, part: str) -> tuple:
+        """What `run <part>` becomes, and the commands it ran first."""
+        class Became(Exception):
+            pass
+
+        before = []
+        def became(_: str, cmd: list) -> None:
+            raise Became(cmd)
+        with mock.patch.object(service.os, "chdir"), mock.patch.object(service.os, "execvp", side_effect=became), mock.patch.object(service.time, "sleep"), \
+                mock.patch.object(service.subprocess, "run", side_effect=lambda cmd, **_: before.append(cmd) or subprocess.CompletedProcess(cmd, 0)), \
+                mock.patch.object(service, "wait_for", side_effect=lambda services: before.append(sorted(services))), \
+                mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                service.run(part, None)
+            except Became as e:
+                return e.args[0], before
+            except SystemExit:
+                return None, before
+        return None, before
+
+    def test_at_login_the_dashboard_migrates_and_the_others_do_not_run(self) -> None:
+        self.assertEqual(self.ran("web"), (["pnpm", "dev:web"], []))
+        self.assertEqual(self.ran("worker")[1], [["Postgres", "Redis"], ["pnpm", "db:migrate"]])
+        self.cli("start")
+        # The setting changed and nobody ran `start` before the next login.
+        self.env = dict(self.ON)
+        for part in ("proxy", "worker", "tunnel"):
+            self.assertEqual(self.ran(part), (None, []))
+        self.assertEqual(self.ran("web"), (["pnpm", "dev:web"], [["Postgres"], ["pnpm", "db:migrate"]]))
+        self.assertEqual(sorted(self.loaded), ["web"])
+
+    def test_says_which_agents_the_proxy_leaves_behind(self) -> None:
+        connect = service.importlib.util.spec_from_file_location("connect_for_service", service.INSTALLER)
+        module = service.importlib.util.module_from_spec(connect)
+        service.sys.modules["connect_for_service"] = module
+        self.addCleanup(service.sys.modules.pop, "connect_for_service")
+        connect.loader.exec_module(module)
+        (self.home / ".codex").mkdir()
+        (self.home / ".claude").mkdir()
+        # A project folder named after the product is not the proxy, and neither is the hooks' dashboard.
+        (self.home / ".codex/config.toml").write_text('[projects."/Users/x/ambient-work"]\ntrust_level = "trusted"\n', encoding="utf-8")
+        (self.home / ".claude/settings.json").write_text(json.dumps({"permissions": {"allow": ["Bash(curl http://localhost:4000/health)"]}}), encoding="utf-8")
+        self.assertEqual(service.agents_on_proxy(), [])
+        (self.home / ".codex/config.toml").write_text(module.codex_config("", "http://localhost:4000", "sk-dev-enroll"), encoding="utf-8")
+        (self.home / ".claude/settings.json").write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "http://localhost:4000"}}), encoding="utf-8")
+        self.env = dict(self.ON)
+        self.assertIn("Claude Code and Codex on this Mac still send requests to the proxy, which is off", self.cli("start")[1])
+        # A router somewhere else is not the one this turns off.
+        (self.home / ".codex/config.toml").write_text(module.codex_config("", "https://router.acme.example", "sk-dev-enroll"), encoding="utf-8")
+        self.assertEqual(service.agents_on_proxy(), ["Claude Code"])
+
+    def test_status_shows_the_dashboard_and_postgres_and_the_events_kept_back(self) -> None:
+        self.env = dict(self.ON)
+        self.cli("start")
+        service.FORWARDER.mkdir()
+        (service.FORWARDER / "hooks.json").write_text("{}", encoding="utf-8")
+        backlog = {"waiting": 3, "oldest": 0.0, "stuck": True, "problem": "", "failing": False}
+        with mock.patch.object(service, "http_status", return_value=200), mock.patch.object(service, "uptime", return_value="1m"), mock.patch.object(service, "hook_backlog", return_value=backlog):
+            rows = service.check({part: service.installed(part) for part in service.service_parts(self.env)})
+        self.assertEqual([(r["name"], r["level"]) for r in rows], [("web", "green"), ("postgres", "green"), ("hooks", "yellow")])
+        self.assertIn("3 Claude Code events kept on this machine", rows[2]["detail"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            service.show(rows, {"web": service.installed("web")})
+        self.assertIn("Dashboard only (AMBIENT_DASHBOARD_ONLY): nothing new is recorded.", out.getvalue())
+
+
 class AgentPlistTest(unittest.TestCase):
     def spec(self, part: str, arch: object) -> dict:
         with mock.patch.object(service, "node_arch", return_value=arch), mock.patch.object(service, "agent_path", return_value="/usr/bin:/bin"):

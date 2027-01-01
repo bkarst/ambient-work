@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { DevSignInNotice } from "@/components/dev-sign-in-notice";
 import { CopyButton } from "@/components/panel-controls";
 import { ActionForm } from "@/components/settings-form";
+import { dashboardOnly } from "@/lib/dashboard-only";
 import { installCommand } from "@/lib/enrollment";
 import { orgExists, repoProposals } from "@/lib/first-run";
 import { cell, field, label } from "@/lib/form-styles";
@@ -102,7 +103,11 @@ export default async function WelcomePage() {
 
       <section aria-label="Connect a machine" className={card}>
         <h2 className="text-title font-semibold">1. Connect a machine</h2>
-        {command ? (
+        {dashboardOnly() ? (
+          <p className="mt-1 text-muted">
+            This dashboard runs on its own, so there is nothing to connect a machine to while <span className="font-mono">AMBIENT_DASHBOARD_ONLY</span> is on.
+          </p>
+        ) : command ? (
           <>
             <p className="mb-3 mt-1 text-muted">
               Run this where you use Claude Code or Codex, and send the same line to your team. Each person is added to the org the first time they run it.

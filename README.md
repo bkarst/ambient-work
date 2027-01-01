@@ -176,6 +176,29 @@ architecture node runs as in your shell (x86_64 in a terminal under Rosetta), so
 same tools and native modules; run it again after changing either. macOS reports the agents as
 background items the first time, under System Settings, General, Login Items & Extensions.
 
+### Only the dashboard
+
+Set `AMBIENT_DASHBOARD_ONLY=1` in `.env` (for this machine) or `config.env` (for everyone), then:
+
+```sh
+pnpm service start                 # the dashboard alone, now and at every login
+```
+
+- **Nothing else runs.** The proxy, the worker, the webhook tunnel and the menu bar item are left out,
+  and turned off if they were on. Redis is not needed. The dashboard applies the migrations, which is
+  otherwise the worker's job.
+- **The dashboard takes nothing in.** It refuses Claude Code's and Cursor's hook events, new machines,
+  and deliveries from Jira and monday.com, and every page says so. Machines that send hook events keep
+  them (up to 20 MB each) and send them once the setting is off.
+- **Agents that go through the proxy stop working**, since it is off. `start` names any on this Mac;
+  `python3 installer/connect.py disconnect` puts them back on their own settings.
+
+To go back, set it to 0 and run `pnpm service start` again, with `--mode api` if the proxy ran in that
+mode. `pnpm dev:web` follows the setting too, once restarted. What you start by hand, such as
+`pnpm dev:worker`, still starts.
+
+### Jira and monday.com
+
 People connect Jira and monday.com in Settings → Integrations through Ambiently's OAuth apps, as an
 org admin: "Connect Jira" or "Connect monday.com" sends them to the tool's consent screen and back.
 Each app is registered once (Atlassian's Developer Console, monday.com's Developer Center) with

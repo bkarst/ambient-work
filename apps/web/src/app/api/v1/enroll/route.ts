@@ -1,4 +1,5 @@
 import { ZodError } from "zod";
+import { notListening } from "@/lib/dashboard-only";
 import { enroll, enrollmentStatus, EnrollError, hasEnrollmentToken } from "@/lib/enrollment";
 
 // The install command's two calls. They are made from a terminal, before the person has ever
@@ -18,6 +19,8 @@ async function guarded(request: Request, work: () => Promise<unknown>): Promise<
 
 /** Ties provider accounts to a person. Body: `{ email, name?, accounts: [{ provider, accountId }], hooks?: { machine } }`; `accounts` may be empty when `hooks` asks for a hook token. */
 export async function POST(request: Request) {
+  const refused = notListening();
+  if (refused) return refused;
   return guarded(request, async () => ({ ...(await enroll(await request.json())), board: new URL("/board", request.url).toString() }));
 }
 

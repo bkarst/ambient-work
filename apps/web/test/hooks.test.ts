@@ -3,10 +3,14 @@
 // masked and kept for the worker, under that person's name and nobody else's.
 import { auditLog, hookEvent, hookToken, user } from "@ambiently/db";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { runMigrations } from "../../../packages/db/src/migrate";
 import { seed } from "../../../packages/db/src/seed";
+import { POST as enrollRoute } from "@/app/api/v1/enroll/route";
+import { POST as hooksRoute } from "@/app/api/v1/hooks/route";
+import { POST as deliveryRoute } from "@/app/api/v1/integrations/[connection]/route";
+import { GET as installRoute } from "@/app/install/route";
 import { db, pg } from "@/lib/db";
 import { enroll } from "@/lib/enrollment";
 import { hookSender, hookTokens, ingestHookEvents } from "@/lib/hooks";
@@ -181,5 +185,38 @@ describe("hook events", () => {
     expect(sender.userId).toBe(noor.id);
     expect(await ingestHookEvents(sender, { events: [{ ...event("e-5", { promptId: "g-1", prompt: "Fix the flaky test" }), harness: "cursor", sessionId: "c-1" }] })).toEqual({ received: 1, accepted: 1, refused: 0, reduced: 0 });
     expect(await db.select({ harness: hookEvent.harness, sessionId: hookEvent.externalSessionId, userId: hookEvent.userId }).from(hookEvent)).toEqual([{ harness: "cursor", sessionId: "c-1", userId: noor.id }]);
+  });
+});
+
+describe("with the dashboard only (AMBIENT_DASHBOARD_ONLY)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const post = (path: string, token: string, body: unknown) =>
+    new Request(`http://dash${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("takes no hook event, and the forwarder's retry is taken once the setting is off", async () => {
+    const { hookToken: token } = await install("dana@acme.test");
+    const send = () => hooksRoute(post("/api/v1/hooks", token!, { events: [event("e-1", { prompt: "Fix the flaky test" })] }));
+    vi.stubEnv("AMBIENT_DASHBOARD_ONLY", "1");
+    // A 5xx: the forwarder keeps what it could not send, and drops a batch answered with a 4xx.
+    expect((await send()).status).toBe(503);
+    expect(await db.$count(hookEvent)).toBe(0);
+    vi.stubEnv("AMBIENT_DASHBOARD_ONLY", "0");
+    expect((await send()).status).toBe(200);
+    expect(await db.$count(hookEvent)).toBe(1);
+  });
+
+  it("registers nobody, takes no tool's delivery, and its install line changes nothing", async () => {
+    const people = await db.$count(user);
+    const register = () => enrollRoute(post("/api/v1/enroll", "sk-dev-enroll", { email: "new@acme.test", accounts: [{ provider: "anthropic", accountId: ACCOUNT }] }));
+    vi.stubEnv("AMBIENT_DASHBOARD_ONLY", "1");
+    expect((await register()).status).toBe(503);
+    expect(await db.$count(user)).toBe(people);
+    expect((await deliveryRoute(post("/api/v1/integrations/x", "", {}), { params: Promise.resolve({ connection: "x" }) })).status).toBe(503);
+    const script = await (await installRoute(new Request("http://dash/install"))).text();
+    expect(script).toContain("Nothing was changed");
+    expect(script).not.toContain("connect.py");
+    vi.stubEnv("AMBIENT_DASHBOARD_ONLY", "0");
+    expect((await register()).status).toBe(200);
+    expect(await (await installRoute(new Request("http://dash/install"))).text()).toContain("connect.py");
   });
 });
